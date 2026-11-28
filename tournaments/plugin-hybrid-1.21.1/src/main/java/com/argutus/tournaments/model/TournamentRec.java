@@ -47,6 +47,14 @@ public final class TournamentRec {
     public final List<String> drawnFormats = new ArrayList<>();     // formats whose brackets are drawn (withdrawal = forfeit after)
     public double bookHandle;           // total stakes taken across all pools (Annals, §T8)
     public boolean firstBoutFought;
+    // Settlement idempotency (1.0.1, audit CRIT-2): a format's purse is
+    // computed ONCE from the actual escrow (seed + escrowed/forfeited
+    // fees + premium) at first settlement, recorded here, and the
+    // format is marked settled BEFORE any coin moves — a repeat
+    // settle (admin command, reload after a crash) is a no-op and can
+    // never mint a second purse.
+    public final List<String> settledFormats = new ArrayList<>();
+    public final Map<String, Double> formatPurses = new LinkedHashMap<>();
 
     public TournamentRec() {}
 
@@ -80,6 +88,8 @@ public final class TournamentRec {
         m.put("drawnFormats", new ArrayList<>(drawnFormats));
         m.put("bookHandle", bookHandle);
         m.put("firstBoutFought", firstBoutFought);
+        m.put("settledFormats", new ArrayList<>(settledFormats));
+        m.put("formatPurses", new LinkedHashMap<>(formatPurses));
         return m;
     }
 
@@ -110,6 +120,9 @@ public final class TournamentRec {
         strList(m.get("drawnFormats"), r.drawnFormats);
         r.bookHandle = Codec.dbl(m.get("bookHandle"), 0);
         r.firstBoutFought = Boolean.TRUE.equals(m.get("firstBoutFought"));
+        strList(m.get("settledFormats"), r.settledFormats);
+        if (m.get("formatPurses") instanceof Map<?, ?> purses)
+            for (var e : purses.entrySet()) r.formatPurses.put(String.valueOf(e.getKey()), Codec.dbl(e.getValue(), 0));
         return r;
     }
 

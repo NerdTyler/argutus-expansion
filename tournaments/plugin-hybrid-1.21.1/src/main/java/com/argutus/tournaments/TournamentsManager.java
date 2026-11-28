@@ -14,6 +14,7 @@ import com.argutus.tournaments.logic.EntryMath;
 import com.argutus.tournaments.logic.GamblingGate;
 import com.argutus.tournaments.logic.PurseMath;
 import com.argutus.tournaments.logic.RenownMath;
+import com.argutus.tournaments.logic.SettlementMath;
 import com.argutus.tournaments.logic.SimMath;
 import com.argutus.tournaments.model.BoutRec;
 import com.argutus.tournaments.model.EntrantRec;
@@ -354,10 +355,14 @@ public final class TournamentsManager {
 
     private void refundFee(EntrantRec e) {
         if (e.feePaid > 0 && e.feeState.equals("ESCROWED")) {
+            // Mark + PERSIST before the deposit (1.0.1, audit HIGH-5): the
+            // fee reloads as REFUNDED after a crash, so it can never be
+            // refunded twice.
+            e.feeState = "REFUNDED";
+            save();
             if (!e.citizen()) {
                 try { vault.deposit(UUID.fromString(e.personKey), e.feePaid); } catch (IllegalArgumentException ignored) {}
             }
-            e.feeState = "REFUNDED";
         }
     }
 
@@ -800,6 +805,13 @@ public final class TournamentsManager {
      * deathmatch deaths by name).
      */
     public void completeFormat(TournamentRec t, String format, String winnerKey) {
+        // Idempotency (1.0.1, audit CRIT-2): this format's purse has
+        // already been paid — a repeat settle pays NOTHING again.
+        if (SettlementMath.alreadySettled(t, format)) {
+            plugin.getLogger().info("Format " + format + " in " + t.id + " is already settled (recorded purse "
+                    + money(SettlementMath.recordedPurse(t, format, 0)) + ") — repeat settlement ignored (§T7).");
+            return;
+        }
         List<EntrantRec> field = data.entrantsOf(t.id, format);
         // Placements for bracket formats: champion, final loser (runner-up), semifinal losers.
         String runnerUp = "";
@@ -822,11 +834,17 @@ public final class TournamentsManager {
                 if (se != null && se.placement == 0) se.placement = 3;
             }
         }
-        // Purse: seed + escrowed/forfeited fees + artifact premium (§T7).
+        // Purse: seed + escrowed/forfeited fees + artifact premium (§T7) —
+        // computed ONCE from the actual escrow and RECORDED, and the format
+        // marked settled, before any coin moves (1.0.1, audit CRIT-2/HIGH-5):
+        // the save() below persists the marker first, so a crash anywhere
+        // in the payout can never pay this format twice on reload.
         double fees = 0;
         for (EntrantRec e : field)
             if (e.feeState.equals("ESCROWED") || e.feeState.equals("FORFEIT")) { fees += e.feePaid; e.feeState = "SETTLED"; }
-        double purse = PurseMath.purseTotal(t.seedPerFormat, fees, t.prizeEnabled(format) ? t.artifactPremiumPerFormat : 0);
+        double purse = SettlementMath.beginSettlement(t, format,
+                PurseMath.purseTotal(t.seedPerFormat, fees, t.prizeEnabled(format) ? t.artifactPremiumPerFormat : 0));
+        save();
         double[] split = format.equals("grand-melee")
                 ? PurseMath.grandMeleeSplit(purse, purseSplit(), (int) field.stream().filter(e -> e.placement > 0).count())
                 : PurseMath.split(purse, purseSplit(), !runnerUp.isBlank(), semifinalists.size());
@@ -1041,6 +1059,9 @@ public final class TournamentsManager {
             if (s.targetKey.equals(winningTargetKey)) winning.merge(s.bettorKey, s.amount, Double::sum);
         }
         var settlement = BookMath.settle(all, winning, cfgD("tournaments.book-house-cut", 0.10));
+        // Mark + ledger + PERSIST before any money moves (1.0.1, audit
+        // HIGH-5): stakes reload as PAID after a crash, so the deposits
+        // below can never execute twice for the same pool.
         for (var e : settlement.payouts().entrySet()) {
             List<StakeRec> mine = byBettor.getOrDefault(e.getKey(), List.of());
             boolean first = true;
@@ -1049,37 +1070,44 @@ public final class TournamentsManager {
                 s.payout = first ? e.getValue() : 0; // the bettor's total rides on their first stake record
                 first = false;
             }
-            if (!e.getKey().startsWith("npc:")) {
-                try { vault.deposit(UUID.fromString(e.getKey()), e.getValue()); } catch (IllegalArgumentException ignored) {}
-            }
             data.bookLedger.add("SETTLE " + poolKey + " " + e.getKey() + " +" + money(e.getValue()));
         }
         for (StakeRec s : pool) if (s.state.equals("ESCROWED")) { s.state = "PAID"; s.payout = 0; }
-        if (settlement.houseCut() > 0) {
-            if (t != null && !"SYSTEM".equals(t.bookOperator)) {
-                // Licensed company book: the company keeps its cut as a transfer (R30).
-                try {
-                    UUID companyId = UUID.fromString(t.bookOperator);
-                    if (companies.available()) companies.treasuryDeposit(companyId, settlement.houseCut());
-                    data.bookLedger.add("CUT " + poolKey + " " + money(settlement.houseCut()) + " kept by licensed company book " + t.bookOperator + " (R30)");
-                } catch (IllegalArgumentException ex) {
-                    data.bookLedger.add("CUT " + poolKey + " " + money(settlement.houseCut()) + " BURNED (system book)");
-                }
-            } else {
-                data.bookLedger.add("CUT " + poolKey + " " + money(settlement.houseCut()) + " BURNED (system book, §T9)");
-            }
+        UUID licensedCompany = null;
+        if (settlement.houseCut() > 0 && t != null && !"SYSTEM".equals(t.bookOperator)) {
+            try { licensedCompany = UUID.fromString(t.bookOperator); } catch (IllegalArgumentException ignored) {}
+            data.bookLedger.add(licensedCompany != null
+                    ? "CUT " + poolKey + " " + money(settlement.houseCut()) + " kept by licensed company book " + t.bookOperator + " (R30)"
+                    : "CUT " + poolKey + " " + money(settlement.houseCut()) + " BURNED (system book)");
+        } else if (settlement.houseCut() > 0) {
+            data.bookLedger.add("CUT " + poolKey + " " + money(settlement.houseCut()) + " BURNED (system book, §T9)");
         }
         save();
+        // Money moves only now, against already-persisted PAID markers.
+        for (var e : settlement.payouts().entrySet()) {
+            if (!e.getKey().startsWith("npc:")) {
+                try { vault.deposit(UUID.fromString(e.getKey()), e.getValue()); } catch (IllegalArgumentException ignored) {}
+            }
+        }
+        // Licensed company book: the company keeps its cut as a transfer (R30).
+        if (licensedCompany != null && companies.available()) companies.treasuryDeposit(licensedCompany, settlement.houseCut());
     }
 
     /** Refund every escrowed stake in a tournament (cancellation, §T7/§T9). */
     private void refundAllStakes(TournamentRec t) {
+        // Mark + ledger + PERSIST before any deposit (1.0.1, audit HIGH-5):
+        // stakes reload as REFUNDED after a crash and are never paid twice.
+        List<StakeRec> refunds = new ArrayList<>();
         for (StakeRec s : data.stakes)
             if (s.tournamentId.equals(t.id) && s.state.equals("ESCROWED")) {
                 s.state = "REFUNDED"; s.payout = s.amount;
-                if (!s.citizen) { try { vault.deposit(UUID.fromString(s.bettorKey), s.amount); } catch (IllegalArgumentException ignored) {} }
                 data.bookLedger.add("REFUND " + s.id + " " + s.bettorName + " " + money(s.amount) + " (tournament cancelled)");
+                refunds.add(s);
             }
+        if (refunds.isEmpty()) return;
+        save();
+        for (StakeRec s : refunds)
+            if (!s.citizen) { try { vault.deposit(UUID.fromString(s.bettorKey), s.amount); } catch (IllegalArgumentException ignored) {} }
     }
 
     // ------------------------------------------------------------ §T6/§T7: suspend, resume, cancel, admin
@@ -1113,13 +1141,18 @@ public final class TournamentsManager {
             return "The first bout has been fought — " + t.id + " cannot be cancelled, only suspended or forfeited by the host (§T7).";
         double seedBack = t.seedPerFormat * t.formats.size()
                 + (t.prizeFormats.isEmpty() ? 0 : t.artifactPremiumPerFormat * t.prizeFormats.size());
-        if (factions.available() && seedBack > 0) factions.treasuryDeposit(t.hostFaction, seedBack);
+        // State first, money second (1.0.1, audit HIGH-5): CANCELLED is
+        // persisted BEFORE any coin moves, and each refund marks + saves
+        // before its own deposit — a crash mid-cancel reloads a cancelled
+        // tournament with REFUNDED markers, so nothing can be paid twice.
+        t.state = "CANCELLED";
         for (EntrantRec e : data.entrantsOf(t.id, null)) {
-            refundFee(e);
             if (e.status.equals("ENTERED") || e.status.equals("WAITLISTED")) e.status = "WITHDRAWN";
         }
+        save();
+        for (EntrantRec e : data.entrantsOf(t.id, null)) refundFee(e);
         refundAllStakes(t);
-        t.state = "CANCELLED";
+        if (factions.available() && seedBack > 0) factions.treasuryDeposit(t.hostFaction, seedBack);
         String line = "Tournament " + t.id + (adminVoid ? " VOIDED by admin " + actorName : " cancelled by the host")
                 + " — seed " + money(seedBack) + " returned, all fees and stakes refunded (§T7).";
         core.annals("TOURNAMENT", line);
@@ -1138,10 +1171,14 @@ public final class TournamentsManager {
     /** Admin settle (§T14): force-settle a suspended card's COMPLETED placements; unfinished formats stay escrowed. */
     public String adminSettle(TournamentRec t, String actorName) {
         List<String> settled = new ArrayList<>();
+        List<String> alreadySettled = new ArrayList<>();
         for (String format : new ArrayList<>(t.drawnFormats)) {
             boolean formatDone = data.boutsOf(t.id, format).stream().noneMatch(b -> b.state.equals("PENDING") || b.state.equals("LIVE"))
                     && data.boutsOf(t.id, format).stream().anyMatch(b -> b.state.equals("DONE"));
             if (formatDone) {
+                // Idempotency (1.0.1, audit CRIT-2): a format whose purse
+                // already paid is reported, never re-paid.
+                if (SettlementMath.alreadySettled(t, format)) { alreadySettled.add(format); continue; }
                 BoutRec finalBout = null;
                 for (BoutRec b : data.boutsOf(t.id, format))
                     if (b.state.equals("DONE") && (finalBout == null || b.round > finalBout.round)) finalBout = b;
@@ -1154,8 +1191,13 @@ public final class TournamentsManager {
         core.annals("TOURNAMENT", "Admin " + actorName + " force-settled completed placements of " + t.id + ": "
                 + (settled.isEmpty() ? "none" : String.join(", ", settled)) + " (§T14).");
         save();
-        return settled.isEmpty() ? "No completed formats to settle in " + t.id + " — the rest stays escrowed pending resume (§T7)."
-                : "Settled completed placements: " + String.join(", ", settled) + " (admin " + actorName + ", Annals-recorded, §T14).";
+        String already = alreadySettled.isEmpty() ? ""
+                : " Already settled (purse paid once, not re-paid): " + String.join(", ", alreadySettled) + ".";
+        if (settled.isEmpty() && alreadySettled.isEmpty())
+            return "No completed formats to settle in " + t.id + " — the rest stays escrowed pending resume (§T7).";
+        if (settled.isEmpty())
+            return "Nothing new to settle in " + t.id + "." + already;
+        return "Settled completed placements: " + String.join(", ", settled) + " (admin " + actorName + ", Annals-recorded, §T14)." + already;
     }
 
     // ------------------------------------------------------------ §T10: truce helpers (read by RefereeListener)

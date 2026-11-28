@@ -705,3 +705,18 @@ remains open.
 - **Q7. Director hosting — RESOLVED (R33):** YES — a
   Director-run faction may host, under its mandate rules
   (§T3 amended).
+
+---
+
+## SETTLE IDEMPOTENCY + PAYOUT ORDERING (1.0.1, audit CRIT-2 + HIGH-5 fix, 2026-11-28)
+
+**Audit traceability:** 2026-11-28 codebase audit, finding **CRIT-2** (CONFIRMED): `completeFormat` had no already-paid guard and recomputed the purse (seed + premium) from config on every call — a second `/tournament admin settle` minted a fresh seed+premium per completed format and paid the same winners again (plus renown/titles/prize re-grants). Also fixed under the same order: the Tournaments half of **HIGH-5** (crash-window double-pay: settle/refund/cancel moved external money before persisting local state). Tyler's order 2026-11-28 16:40 EST. Build + stage only; no purse size, split, or any §T15 number changed — idempotency and ordering only.
+
+**What changed:**
+- `TournamentRec` gains two persisted fields: `settledFormats` (formats whose purse has been paid) and `formatPurses` (format → purse recorded ONCE at first settlement, computed from the actual escrow: seed + escrowed/forfeited fees + artifact premium). Pre-1.0.1 saves load with both empty (never-settled), no migration needed.
+- New pure gate `logic/SettlementMath`: `alreadySettled` / `beginSettlement` (records purse + sets the marker, returns -1 if already settled) / `recordedPurse`.
+- `completeFormat`: returns immediately (with a log line) when the format is already settled; otherwise computes placements/fees as before, records the purse + settled marker, and **saves before any money moves** — placements, purse payouts, the outright pool, renown/titles and the §T12 prize all happen only after the persisted marker exists. A crash mid-payout reloads an already-settled format; it can never pay twice.
+- `adminSettle`: already-settled formats are skipped and **reported** ("Already settled (purse paid once, not re-paid)") instead of re-paid.
+- Payout ordering on the sibling paths (HIGH-5): `settlePool` marks stakes PAID + writes ledger lines + saves **before** Vault/company deposits; `refundFee` marks REFUNDED + saves before depositing; `refundAllStakes` marks all + saves before any deposit; `cancel` persists CANCELLED + withdrawn statuses before any refund or the seed's treasury return. Every external money move now happens only against already-persisted terminal markers.
+
+**Tests:** `SettlementMathTest` (6 tests, both variants): first settle records the escrow-computed purse; double settle pays exactly once and never recomputes; per-format independence; crash simulation (marker saved → codec round trip as the reload → re-settle refused); refund/cancel markers persist so the reloaded selection predicates find nothing; legacy saves without markers load unsettled. Suite: 54/54 both variants (was 48).
