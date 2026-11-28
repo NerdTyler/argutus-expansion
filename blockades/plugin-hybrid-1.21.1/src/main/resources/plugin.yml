@@ -1,0 +1,19 @@
+name: ArgutusBlockades
+version: 1.0.1-hybrid1
+main: com.argutus.blockades.ArgutusBlockades
+api-version: '1.21'
+author: Gord (for Argutus Gaming)
+description: ArgutusBlockades - naval blockades for the Argutus stack (SPEC B1-B14). A blockade is ONE war action inside a declared war - a fleet commitment against an enemy port. Effectiveness is NOT computed here - it is ArgutusNPCs ShipMath.blockadeEffectiveness, wired through the NPCs hook. The bite is ONE proposed additive Crown exhaustion term (exhaustion.blockade-per-day 0.8 x sea-trade share x effectiveness) served through the public blockadePressureOf(faction) API Crown pulls; the Crown tree is NOT edited by this plugin. R67 no lapse ending, R68 buy-off by free acceptance only, R69 coalition pooling, R70 fleet-service mercenary hulls, R71 mercenary garrisons count in portGuards, R72 player-piloted runners (cargo only).
+softdepend: [ArgutusFactions, ArgutusNpcs, ArgutusCrown, ArgutusJustice, Vault]
+commands:
+  blockade:
+    description: ArgutusBlockades hub - commit, reinforce, recall, break, buy-off, offers, runners
+    usage: /blockade [help|list|commit|reinforce|recall|break|buyoff|offers|run|admin]
+    permission: argutusblockades.use
+permissions:
+  argutusblockades.use:
+    description: Use /blockade
+    default: true
+  argutusblockades.admin:
+    description: Admin commands (/blockade admin ...)
+    default: op

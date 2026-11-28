@@ -1,0 +1,30 @@
+# ArgutusLetters 1.0.0 - physical letters, couriers, seals and formal
+# instruments for the Argutus stack. Every number from SPEC.md (§L13)
+# lives here. NO-MAINTENANCE LAW: sending a letter is ONE act (§L4);
+# couriers travel on ticks and the 04:00 daily cycle settles arrivals,
+# losses, expiries and overdue notices - no feeding, no check-ins,
+# no daily player chores.
+timezone: "America/Detroit"
+daily-reset-time: "04:00"        # letter daily cycle processed here, Detroit time
+
+letters:
+  courier-blocks-per-day: 1200        # §L6.2 base rate
+  leg-multipliers: { road: 1.5, bridge: 1.6, tunnel: 1.75,
+                     subway: 2.5, ship: 1.2, project-road: 2.0 }
+  minimum-formal-delivery-hours: 1    # §L6.3 the formal floor (Tier 2)
+  declaration-legitimacy-delta: 4     # §L7.1 Crown ledger event
+  declaration-exhaustion-factor: 0.5  # §L7.2
+  declaration-exhaustion-days: 3      # §L7.2
+  defender-grace-hours: 6             # §L7.3 honor interval
+  ambush-grievance-points: 1.0        # §L7.6 one full grievance
+  ultimatum-deadline-hours: 48        # §L10.2
+  offer-expiry-days: 7                # §L10.1 unanswered offers lapse
+  overdue-margin: 1.5                 # §L6.5
+  npc-letter-share: 0.7               # §L11
+  courier-fee-base: 10                # §L5.3 / LetterMath.courierFee
+  courier-fee-per-1000-blocks: 5
+  courier-fee-tier2-multiplier: 2.0
+  decoys-per-dispatch: 3              # §L8.4 cap (R65: the cap stands at 3)
+  tier0-expiry-days: 30               # R63: undelivered Tier 0 mail expires at 30 days
+  player-carrier-estimate-factor: 2.0 # §L6.2 player-carrier estimate (flavor, routinely wrong)
+  travel-tick-minutes: 1              # courier progress reconciles on this cadence

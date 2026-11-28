@@ -1,0 +1,75 @@
+# ArgutusSchemes 1.0.0 - espionage's offensive half for the Argutus stack.
+# Every number from SPEC.md (§S14) lives here. ALL values are DESIGN
+# DEFAULTS awaiting Tyler / the balance audit - none are Tyler-locked.
+# NO-MAINTENANCE LAW (§S0): a scheme is STARTED once and RIDDEN - it
+# advances on the daily cycle with no daily input, no feeding, no
+# check-in chore. The schemer's decisions are initiation, abort, and
+# (where a section says so) one execution confirmation.
+timezone: "America/Detroit"
+daily-reset-time: "04:00"        # scheme daily cycle processed here, Detroit time
+
+schemes:
+  # §S1 / R57 concurrency: deliberate acts of state, not a production queue.
+  max-active-per-faction: 2
+  npc-max-active: 1              # §S10 handicapped concurrency for NPC factions
+  # §S2.4 authority: the leader, or an officer at/above this Factions rank
+  # level (2 = OFFICER, 3 = LEADER).
+  officer-rank: 2
+  unpaid-grace-days: 3           # §S2.3: unpaid stalls, then collapses + burns the asset
+  # §S2.2 personal participation: faster, far more dangerous.
+  personal-progress-factor: 1.5
+  personal-exposure-factor: 2.0
+  # §S9.2 exposure tail: executed schemes stay attributable this long.
+  tail-days: 30
+  assassination:
+    tail-days: 90                # §S9.2: the longest tail; witness class never fully decays inside it
+  tail-half-life-days: 10        # evidence half-life shape (Justice §J3 cited constant form)
+  tail-base-chance: 0.25
+  base-progress: 10              # §S3.1 progress step base before access/quality factors
+  access-bonus-per-level: 0.25   # access above the type minimum accelerates
+  npc-competence-factor: 0.7     # §S10: NPC scheme cadence rides the §25 competence factor
+  quiet-agent-survival-chance: 0.5  # §S3.2 outcome 1: the agent asset survives a quiet failure at this chance
+  default-ci-posture: 0.25       # seam bridge: target counter-intelligence when the §25.11 runtime read is absent
+  fabricate:
+    access: WORKER               # §S4 (documented; enforced via SchemeMath.requiredAccess)
+    threshold-points: 60
+    upkeep: 25                   # treasury units/day
+    base-exposure: 6
+    discovery-threshold: 100
+    crude-cb-factor: 0.5         # §S4 CRUDE: pressing CB strength factor, annexation NOT allowed
+  sway:
+    access: DESK                 # §S5 DESK/OFFICER (documented; enforced via SchemeMath.requiredAccess)
+    threshold-points: 50
+    upkeep: 40                   # highest of the non-lethal schemes - gifts are real transfers
+    base-exposure: 7
+    discovery-threshold: 90
+    drift-per-day: 4             # loyalty drift toward the schemer, fed to §25.9 PoliticsMath inputs
+    inoculation-days: 14         # §S5: after a caught bought man, sway exposure vs that court doubles
+  undermine:
+    access: RESIDENT             # §S6 (documented; enforced via SchemeMath.requiredAccess)
+    upkeep: 10
+    base-exposure: 4
+    discovery-threshold: 80
+    max-events-per-window: 1     # §S6 caps: at most this many ledger events per rolling window
+    window-days: 7
+    erosion-floor: 35            # §S6: Undermine alone can never push a faction below this legitimacy
+    tick-size: 2                 # one tick = one small negative Crown ledger event of this size
+    exposure-multiple: 6         # §S6: exposure files ONE scandal at this x the median tick
+  assassination:
+    access: DESK                 # §S7.2 DESK/OFFICER (documented; enforced via SchemeMath.requiredAccess)
+    threshold-points: 90         # the longest threshold, the highest upkeep, the highest exposure
+    upkeep: 60
+    base-exposure: 10
+    discovery-threshold: 100
+    # §S7.2/R59: execution is CONFIRM-AT-READY by default or PRE-AUTHORIZED
+    # per scheme at initiation - either form is a signed act in the record.
+    # There is NO config that removes the human signature; do not add one.
+  hunt:
+    upkeep: 15                   # §S3.4 base; blind standing costs hunt-blind-cost-mult x this
+    base-pressure: 4             # daily discovery pressure against schemes riding into the hunter
+    unspecified-target-factor: 0.5
+  hunt-blind-cost-mult: 1.5      # R60: blind standing HUNT costs more...
+  hunt-blind-pressure-mult: 0.6  # ...and presses weaker than a suspicion-backed hunt
+  republic:
+    exposure-factor: 0.85        # §S12: schemes against Republics accrue exposure slightly slower...
+    scandal-multiple: 1.5        # ...but exposure, when it comes, files its scandal at this multiple

@@ -1,0 +1,869 @@
+# ArgutusArtifacts — SPEC (expansion wave design of record, 2026-11-27)
+
+Named, unique, PHYSICAL things with real history: the sword
+forged for a faction's founding, the saint's relic resting in a
+Faith cathedral, the coronation regalia a dynasty would go to
+war to get back. A SIXTH stack addon (working name
+"ArgutusArtifacts" — Tyler may rename, Crown QC1 precedent).
+Separate jar, both variants, house architecture law: softdepend
+ArgutusFactions / ArgutusCore / ArgutusNPCs / ArgutusFaith /
+ArgutusCrown / ArgutusJustice / ArgutusCompanies / Vault,
+graceful degradation, INSTALL-ORDER INDEPENDENT with first-run
+catch-up (A1.4). Build slot: the post-Phase 9 expansion wave,
+alongside the other five approved systems (Banking, Traditions,
+Great Projects, Charters, Tournaments) — Artifacts is a
+CONSUMER of several of them (A3) and blocks on none of them:
+every creation path that depends on a sibling system degrades
+to the paths that exist today.
+
+## A0. THE LAW (governs every section)
+
+1. **PHYSICAL OR IT DOESN'T EXIST.** An artifact is a real
+   Minecraft item in a real inventory, chest, frame or hand.
+   There is no virtual artifact inventory, no menu-only item,
+   no artifact that lives in a GUI. If the item is not
+   somewhere in the world, the artifact is LOST (A9) — the
+   registry records facts about the world, it never replaces
+   the world.
+2. **ONE OF ONE.** Each artifact id has exactly ONE live bound
+   item in the world. Ever. Duplication is not a balance
+   problem to be tuned; it is a defect to be detected and
+   destroyed (A2.3, invariant I1).
+3. **NO MAINTENANCE.** Nothing here pings a player to go do a
+   chore (Crown §C0 law, adopted verbatim). Custody, display,
+   inheritance and reconciliation all run on the daily cycle
+   or on events that were already happening. An artifact asks
+   nothing of its holder except existing.
+4. **EFFECTS ARE EVENTS, NOT AURAS.** Artifacts grant NO
+   standing buffs and NO direct score adds anywhere. Their
+   mechanical weight enters other systems exclusively as
+   ledger EVENTS those systems already know how to price
+   (A5) — above all Crown §C4: there is NO API path that adds
+   legitimacy outside the event ledger, and Artifacts does not
+   create one (invariant I2, tested like Crown's own).
+5. **HISTORY IS THE CONTENT.** The provenance ledger (A4) is
+   append-only and is the artifact. A sword anyone can craft
+   is loot; a sword whose ledger reads *forged for the
+   founding of Argutus → held by three rulers → stolen in the
+   Night of the Long Raid → ransomed back* is an artifact.
+   Fame is provenance length, priced by `FameMath` (A10).
+
+## A1. What an artifact is
+
+### A1.1 The record
+
+Each artifact is a registry record owned by this plugin
+(`artifacts.yml`): id (UUID), class (A1.2), display name
+(minted at creation, renameable only by a Crown-class event —
+coronation, canonization, united-kingdom merge; casual renames
+do not exist), base item description (material + cosmetic
+components captured at mint so a lost artifact's description
+survives it and a forgery can be told from the real thing),
+minted-by / minted-for (person, line, faction or faith),
+mint event + day, current custody (A6.1), fame inputs
+(provenance length, holder count), state (HELD / DISPLAYED /
+IN-TRANSIT / LOST / DESTROYED), sanctified flag (A9.3), and
+the provenance ledger
+(A4). The physical item carries the artifact id in its
+persistent data; the item's visible name/lore is presentation
+only — the binding is the id, never the name (names can be
+anvil-copied; ids cannot be player-forged).
+
+### A1.2 Classes
+
+- **REGALIA** — the insignia of a faction or line: crown,
+  scepter, founding charter-seal, enthronement sword. Bound
+  at mint to a FACTION or a LINE (NPCs §28.13). The class
+  Crown prices (A5.1).
+- **RELIC** — a faith object: saint's remains, prophet's
+  staff, the first altar-stone of a founding temple. Bound at
+  mint to a FAITH (Faith §F1). The class Faith prices (A5.2).
+- **NAMED WEAPON / MASTERWORK** — a commissioned piece whose
+  fame is its makers and holders (A3.1). Bound to a PERSON or
+  LINE; unbound masterworks (held by whoever holds them) are
+  legal and common at the low end.
+- **TROPHY** — an artifact (or former banner/standard, Factions
+  military addendum's flag-concession precedent) CAPTURED in
+  war and displayed by the captor (A8.3). Trophy is a custody
+  STATE layered on the original class, never a mint class: the
+  loser's regalia in your hall is still their regalia — that
+  is precisely the humiliation, and precisely why they will
+  pay ransom (A7.3) or declare to get it back (A8.3).
+- **PRIZE** — minted by a tournament host as the stake of a
+  named tournament (A3.4). Becomes a MASTERWORK in the
+  winner's hands with the tournament as its mint event.
+
+### A1.3 Who can hold one
+
+Players, citizens (a citizen ruler holds the faction's regalia
+exactly as §28.13 citizen leaders hold office), factions (the
+faction vault = a designated container, A6.2), and faiths (a
+relic's home temple, A6.2). A holder is a custody FACT, not a
+permission: anyone physically holding the item holds the
+artifact, rightfully or not — rightfulness is what the
+provenance ledger and Justice are for (A8).
+
+### A1.4 First-run catch-up
+
+Install-order independence (Faith §F12 / Justice §J1
+principle): on first enable against an existing world,
+Artifacts seeds nothing retroactively into players' hands. It
+(a) offers each existing faction ONE founding-regalia mint
+through the commission flow at the seeded discount (A3.1 — a
+prompt in the /artifact hub, highlighted, un-nagged, no
+penalties, exactly the Justice law-pending pattern), (b)
+registers any Faith holy-site temples (Faith §F4 definition:
+founding temples + highest-tier cathedrals) as relic-eligible
+homes awaiting canonization events, and (c) mints the seeded
+world artifacts (A3.5). No existing item in any inventory is
+ever retroactively bound.
+
+## A2. Binding, tracking, anti-duplication
+
+### A2.1 The binding
+
+At mint, the physical item is created by the plugin (never
+taken from a player's hand) and stamped with the artifact id.
+From that moment the item IS the artifact wherever it goes:
+inventory, chest, item frame, armor stand, dropped entity,
+another player's inventory. Enchantments, damage and cosmetic
+changes to the item do not affect the binding.
+
+### A2.2 Tracking — coarse, honest, free
+
+The registry tracks custody at the granularity the world gives
+for free, updated on events that already fire (pickup, drop,
+container close, frame place/break, entity death, inventory
+clicks are NOT tracked — no per-click surveillance, ThinkPad
+performance budget NPCs §9 applies): current holder (player /
+citizen / container position + claim / display point / dropped
+entity), last-change day. Location shown in surfaces is
+custody-level ("held by <name>", "displayed in the hall of
+<faction>", "in a container in claim <x>"), never live
+coordinates of a person. A holder's location is their own
+business; the artifact's custody is history's business.
+
+### A2.3 Duplication — detection and deletion
+
+If two live items ever present the same artifact id (dupe
+glitch, plugin conflict, admin error), the daily reconciliation
+(A6.3) and any custody event detect it: the instance with the
+older continuous custody chain keeps the binding; the other is
+DELETED — removed from the world outright (Tyler's ruling R3,
+2026-11-27: dupes are deleted; there is no replica state). The
+deletion is written into the true artifact's provenance
+(DUPE-DELETED entry, with the circumstances as recorded) —
+the item dies silently, its death does not. A look-alike item
+with no binding is just an unbound item; selling one AS the
+artifact is fraud under the theft article's family in Justice
+(§J2 offense list is Justice's to extend; Artifacts supplies
+the attestation — the genuine item carries the binding, the
+fake does not). Invariant I1 is tested: after any
+reconciliation pass, live bound instances per id ≤ 1.
+
+## A3. Creation paths
+
+Four mint paths plus seeding. Every mint writes the MINTED
+provenance entry and an Annals line (A4.2) — an artifact nobody
+heard of being made is a contradiction.
+
+### A3.1 Commissioned forging (Companies + NPCs)
+
+The primary path. A faction, company, line head or player posts
+a FORGING COMMISSION on the Companies contract board (§6 —
+escrowed payment, poster confirmation, the existing machinery;
+Artifacts adds the commission TYPE, not a second board).
+Fulfillment requires: a SMITHY (the town-planner building set,
+NPCs §19.1 — Smithy already exists in the planner's template
+list) staffed by a smith citizen, materials consumed from the
+material chest (NPCs §21.1 — the three-stores discipline:
+materials are consumed, never conjured, never a faucet), and
+time on the daily cycle (a commission is a project with a day
+count, not an anvil click). The smith's level and the material
+tier set the artifact's starting fame band (A10) — a masterwork
+from a legendary smith starts famous; it does not start
+powerful (A0.4: fame is all it starts with). The commissioner
+names it at delivery. A commission posted by a faction's leader
+within its founding window (or via the A1.4 catch-up) may be
+classed REGALIA/founding; all others are MASTERWORK unless the
+commission is a faith's (A3.2) or a tournament host's (A3.4).
+Player smiths: a player may fulfill a commission personally if
+they hold the anvil-side role the contract specifies — the
+zero-build guarantee cuts the other way here: no PLAYER is ever
+required to smith; the citizen path always exists.
+
+### A3.2 Faith relics — canonization (Faith)
+
+Relics are not commissioned; they are RECOGNIZED. Faith owns
+the sacred facts — Artifacts cites them: a canonization event
+in Faith (a prophet's death, §F1/F7 funerals; a martyr under
+religious-war persecution, §F11; the founding of a holy site,
+§F4) designates an object associated with the event (the
+prophet's staff, the martyr's blade, a stone of the founding
+altar — the physical item is supplied by the temple's stores or
+the deceased's effects, converted by the canonization, never
+conjured from nothing) and Artifacts mints it as a RELIC bound
+to that faith, provenance opening with the canonization entry.
+The relic's home is the temple of the event (shrine → temple →
+cathedral tiers, §F3); a relic resting in a cathedral is the
+faith's public face (A5.2, A11.3). Canonization cadence is
+Faith's pacing law (slow, season-scale, §F8) — Artifacts adds
+no second trigger and no way to farm saints.
+
+### A3.3 Discovery (Charters)
+
+When the Charters & frontier system ships, its discovery events
+(a stronghold vault, a drowned temple, a monument cache) may
+designate a found object as an artifact: mint class by find
+(REGALIA of a dead faction, RELIC of a dead faith, MASTERWORK
+otherwise), provenance opening *"Recovered at <site> by
+<discoverer>"* — the discoverer's name is the artifact's second
+entry forever, which is the charter system's reward made
+permanent. UNTIL Charters ships, this path is inert: no
+discovery events exist, none are faked, and the path is named
+here as a remainder, not silently absent.
+
+### A3.4 Tournament prizes
+
+A tournament host (the Tournaments system; festivals, NPCs
+§24.4, are its calendar cousins) may stake a PRIZE artifact:
+minted by the host faction/company through the commission path
+(A3.1) with the tournament as its declared purpose, held in
+escrow custody (A6.2) until the result, then transferred to
+the winner by the prize ceremony — a provenance entry and an
+Annals line with the tournament's name. A prize never fought
+for (cancelled tournament) returns to the host unblooded, its
+provenance saying so.
+
+### A3.5 Seeded world artifacts + admin grant
+
+At install, a config list seeds a handful of world artifacts
+into the world the way Faith seeds world religions (§F1): a
+drowned king's regalia in a named vault, a nameless saint's
+relic in a seeded cathedral — LOST-state artifacts (A9.2) with
+provenance but no holder, discoverable by whoever physically
+finds the container. Admin/RCON grant (A11.4) exists for story
+correction, is ledgered as ADMIN-GRANTED (provenance never
+lies about an OOC mint), and is the only mint path with no
+in-world cost.
+
+### A3.6 The Great Work (NPCs §30 masterwork project)
+
+Completion of the masterwork Great Project (NPCs §30.2,
+type 7 — added by Tyler's ruling R7, 2026-11-27) mints
+exactly ONE artifact through these rules: the class
+(REGALIA or NAMED WEAPON / MASTERWORK) and the name are
+chosen at the project's dedication, the commissioner is the
+building faction, the makers are the project's master crew,
+and the mint event is the project's completion. No other
+creation rule changes — the Great Work is a commission
+(A3.1) whose price is a monument.
+
+## A4. The provenance ledger
+
+### A4.1 Entries
+
+Append-only, per artifact, forever — including after
+destruction (a destroyed artifact's ledger is its memorial).
+Entry kinds: MINTED (path, maker, commissioner, day) ·
+COMMISSIONED · CANONIZED · RECOVERED (discovery) · HELD
+(custody change to a person) · VAULTED / DISPLAYED /
+UNDISPLAYED (A6) · INHERITED (heir, line, A7.2) · GIFTED
+(from, to, occasion) · RANSOMED (from, to, price) · STOLEN
+(circumstances as known; attribution may land later, A8.1) ·
+RECOVERED-AFTER-THEFT · CAPTURED (war, captor, place) ·
+TROPHY-DISPLAYED · LOST (last known custody) · DESTROYED
+(cause, actor if any, A9.1) · DUPE-DELETED (A2.3) ·
+SANCTIFIED (the rite of preservation, A9.3) ·
+ADMIN-GRANTED. Entries are facts with days, never editable;
+a corrected fact is a new entry, not an edit (the Annals'
+own discipline).
+
+### A4.2 The Annals
+
+Significant entries (mints, canonizations, thefts of
+DISPLAYED artifacts, captures of regalia, destructions,
+ransoms above the fame threshold) are written to the Annals
+through ArgutusCore's chronicle write path — the same seam
+NPCs uses for band foundings and quarterings (§28.15, §29.7).
+Artifacts keeps no second chronicle. Routine custody changes
+stay in the artifact's own ledger, viewable in its provenance
+panel (A11.1) — the Annals are for history, not for tracking
+who held a sword on Tuesday.
+
+## A5. Effects — events into other people's ledgers
+
+Artifacts own exactly three outputs. Everything else a player
+might expect an artifact to "do" is another system's business,
+reading these outputs through its own hooks.
+
+### A5.1 Crown — prestige publication + legitimacy EVENTS
+
+(a) **Prestige (a published fact).** `ArtifactPrestigeMath`
+(A10) computes a per-faction / per-line prestige contribution
+from artifacts currently in that owner's rightful custody
+(held, vaulted or displayed — stolen and captured artifacts
+publish for their CUSTODIAN's glory and their owner's shame,
+which is the point of A8.3). Crown READS this where Crown
+already reads prestige: subject liberty desire (Crown §C1)
+and the prestige map mode (§C7). Artifacts computes and
+publishes; Crown decides what it is worth. If Crown is absent
+the number is computed for the /artifact surfaces only.
+
+(b) **Legitimacy events (the only legitimacy interface).**
+Crown §C4's law stands untouched: legitimacy is derived from
+an event ledger and there is NO API path that adds it from
+outside. Artifacts therefore appends EVENTS — of classes
+Crown's derivation already prices (victories/triumphs, faith
+sanction, reign record) — through Crown's ledger write seam,
+never a score. The defined artifact event classes, each firing
+on a TRANSITION (never a daily drip — a held crown is a fact,
+not a wage):
+
+- `REGALIA_ENTHRONED` — a line/faction's regalia is displayed
+  or held at a succession/coronation moment (maps to Crown's
+  succession-smoothness input; fires once per reign).
+- `REGALIA_CAPTURED` / `REGALIA_RECOVERED` — a triumph event
+  for the captor/recoverer, a wound event for the loser (maps
+  to victories/triumphs, both directions — Crown prices the
+  magnitudes from its config, Artifacts supplies only the
+  class, the parties and the artifact's fame as context).
+- `RELIC_ENSHRINED` — a canonized relic reaches its home
+  cathedral (maps to faith sanction for a state faith of that
+  religion; for Theocracies, the fusion reading of §C4/§F4).
+- `REGALIA_DESTROYED` — the anti-triumph: the owner's ledger
+  takes the wound whether the destroyer is known or not (A9.1).
+Deltas are CROWN's config, cited not copied. A test pins the
+invariant: no code path in Artifacts mutates a legitimacy
+value; the only writes are event appends of the classes above
+(I2).
+
+### A5.2 Faith — the relic in the temple
+
+A RELIC resting in a temple OF ITS OWN FAITH is an input to
+Faith's temple-presence drift (Faith §F2): the temple converts
+as if one tier more present (the drift composition — temple +
+priest + missionary + state pressure — is FaithMath's, cited;
+Artifacts supplies the single fact "relic of this faith rests
+here" through the hook, Faith prices it). A relic in a temple
+of ANOTHER faith does nothing but be a grievance with a
+location (A8.2). A relic in a Theocracy's seat temple also
+feeds the Theocracy tithe correctness already specced in §F2
+(priest + temple) — no new money path is created. Pilgrim
+flavor (citizen requests to visit the relic's temple, §24.3
+request family) is a Faith/NPCs surface reading the same fact;
+Artifacts builds no pilgrim mechanics of its own.
+
+### A5.3 Display — identity, with one priced exception
+
+Display (A6.2) is identity and theater, in the heraldry
+precedent (NPCs §28.15: arms are pure identity — "no mechanics
+read the arms"). Artifacts differ from arms in exactly one
+priced way: displayed artifacts publish prestige (A5.1a) at
+their full weight while held artifacts publish at a reduced
+weight (`PrestigeMath.displayWeight` > `heldWeight`) — what is
+shown rules men's minds; what sits in a vault merely exists.
+No other mechanic reads a display. Nobody's crops grow faster
+because a sword is in a frame.
+
+## A6. Custody & display
+
+### A6.1 Custody states
+
+HELD (a person carries it) · VAULTED (in a designated faction/
+company/temple container) · DISPLAYED (on a display point,
+A6.2) · IN-TRANSIT (dropped entity, caravan custody — caravans
+are NPCs §24.5's; an artifact in a caravan chest is in the
+caravan's custody, and a caravan raid is a theft/capture event
+under A8's rules, priced by the war it happens in) · ESCROW
+(tournament prize or ransom-in-negotiation, A7.3) · LOST (A9.2)
+· DESTROYED (A9.1, terminal for the item, not the record).
+
+### A6.2 Display points & vaults
+
+A DISPLAY POINT is a designated item frame, armor stand or
+display block inside a faction building — designated the way
+buildings carry the banner point for heraldry (§28.15) and
+registered in the town-planner building record (NPCs §19).
+Faction halls, temples/cathedrals (relics), and embassy
+postings are the natural homes; any building the planner knows
+can carry one point per config allowance. A DISPLAYED artifact
+is ANCHORED: normal interaction cannot remove it — removing
+it is a deliberate act the plugin intercepts, which is what
+makes display theft a defined act (A8.1) instead of a
+right-click. The rightful custodian un-displays freely; anyone
+else's attempt IS the theft event, succeeded or not. A VAULT
+is a designated container (faction vault chest, company vault,
+temple treasury chest): contents are custody facts (A2.2), and
+opening rights are the container owner's existing rules —
+Artifacts adds no lock system; a vault raid in war is capture
+(A8.3), in peace it is theft (A8.1), and the difference is the
+war state, not the chest.
+
+### A6.3 The daily reconciliation
+
+Once per daily cycle (and on enable), Artifacts reconciles:
+every bound item seen since last pass updates custody; every
+artifact unseen past the LOST threshold (A9.2) changes state;
+duplication is checked (A2.3); prestige is republished (A5.1a);
+pending inheritances settle (A7.2). No player is notified of
+routine reconciliation — the gazette and Annals carry only
+A4.2-class events. This is the entire upkeep of the system,
+and it is the Director's, not the player's (A0.3).
+
+## A7. Transfer
+
+### A7.1 Gift
+
+Holder → recipient, in the /artifact hub or by command
+(A11): player-to-player gifts confirm on both sides; gifts to
+a citizen, line, faction or faith are one-sided (the receiving
+institution's acceptance is its leader's/Director's standing
+policy, set once — the no-maintenance rule again). A gift of
+REGALIA bound to a line is not the holder's to give outside
+the line: regalia transfers ride succession and capture law
+(A7.2, A8.3), and the gift surface says so instead of failing
+silently. Every gift is a GIFTED provenance entry; a gift
+between factions is a diplomacy fact the gazette may note
+(fame threshold, A4.2).
+
+### A7.2 Inheritance — artifacts follow the LINE
+
+Artifacts are property with a memory, and inheritance is
+where the bloodline system (NPCs §28) does the work —
+Artifacts cites it, never re-implements it:
+
+- **Citizen death:** the death-purse waterfall (§4.6.1) moves
+  MONEY; artifacts are not money and never enter the waterfall.
+  A citizen's personal artifacts pass to their children first
+  (children are the first heirs — §28.11's inheritance rule),
+  then to the LINE's head (§28.13), then to the faction vault.
+  The funeral discount/priest facts of §F7 are Faith's; the
+  artifact simply changes custody at the same reset the
+  waterfall runs, ledgered INHERITED.
+- **Player death (the character, not the respawn):** artifacts
+  in a dead player's custody pass per the player's designated
+  heir — the `heirs` store and its `designatedHeirOf` read API
+  (§28.11) — with faction succession reading its own /f heir
+  exactly as Factions 1.4.0 already does. No designated heir:
+  line head, then faction vault, then LOST-with-provenance
+  (A9.2) if no institution exists to receive it.
+- **Line extinction:** if a line ends (no heirs, no head),
+  its regalia pass to the faction vault as STATE regalia
+  (bound re-reads faction, provenance records the extinction);
+  if the faction is also gone, the regalia become LOST world
+  artifacts — the drowned king's crown of A3.5 is what a dead
+  dynasty's regalia looks like two generations later.
+- **Regalia and succession:** at a succession, the faction's/
+  line's regalia custody follows the new holder automatically
+  at the succession reset — the crown goes to the crowned.
+  A contested succession (Crown §C4 pretenders) leaves regalia
+  custody with whoever PHYSICALLY holds them: a pretender
+  holding the crown is a fact Crown's pressure math may read;
+  Artifacts adjudicates nothing.
+
+### A7.3 Ransom & negotiated return
+
+A captured or stolen artifact may be ransomed back. The flow
+mirrors prisoner ransom (NPCs §28.4: price = base + per-level,
+a TRANSFER, never a faucet): `RansomMath` (A10) prices by
+class and fame; either side may open the offer (holder offers
+return-for-price, owner offers price-for-return); acceptance
+moves money through Vault/faction treasuries and the item
+through ESCROW custody (A6.1) in the same transaction — no
+trust-me trades, no item-first scams; the plugin is the
+escrow, as Companies §6 escrows contracts. A ransom completed
+is a RANSOMED provenance entry and, above the fame threshold,
+an Annals line. Refusal is free and final for that offer;
+siege, theft-back and war remain the other negotiators.
+
+## A8. Theft, espionage, war
+
+### A8.1 Theft — a Justice case class
+
+Stealing an artifact is THEFT under the victim faction's law
+code (Justice §J2 — theft is already an article; Artifacts
+registers artifact theft as the theft article's named
+aggravated class, severity floor SERIOUS for displayed or
+regalia/relic theft, config). The case machinery is Justice's,
+cited whole: evidence records with presence sampled at the
+event (§J3) — and display theft is evidence-RICH by design:
+breaking an anchored display in a built hall leaves a strong
+physical trace and the witness sampling of a populated
+building, fed into `JusticeMath.evidenceStrength` as inputs
+(Artifacts supplies the facts; JusticeMath prices them — no
+second evidence math). Warrants, bounties and courts follow
+§J3/§J4 unchanged. An unattributed theft still writes the
+STOLEN provenance entry (circumstances known, actor unknown)
+and the victim's grievance; attribution arriving later (a
+caught spy talks, §25.11's exposure path) amends by new entry,
+never by edit (A4.1).
+
+### A8.2 Theft across borders — espionage act, war act
+
+Taking a DISPLAYED artifact from a FOREIGN faction's hall or
+temple is not domestic crime with a longer walk home; it is
+an act of state. Two shapes: (a) **Espionage theft** — an
+agent operation under NPCs §25.11 (observation, theft,
+sabotage, influence — artifact theft is the theft mission's
+high end; access level Desk/Officer required to reach a
+display; attribution rolls are espionage's, exposure routes
+the agent to Justice exactly as §25.11 already routes exposed
+spies). The Director NEVER rule extends by citation: no
+Director runs artifact theft against a player faction.
+(b) **Open theft / raid** — a player (or a war party) takes it
+in person: if the factions are at war, it is CAPTURE (A8.3);
+if at peace, it is a grievance + casus belli input to the
+victim faction, in the pattern of Faith §F11 (seizure or
+desecration of temples/holy sites grants a standing CB to
+every faction of that faith — relic theft from a temple IS
+desecration under that definition, cited, and co-religionist
+factions receive the CB, not only the victim). Justice still
+records the offense for any court that ever gets the thief.
+
+### A8.3 Capture in war — the trophy law
+
+When a claim containing displayed or vaulted artifacts falls
+(occupation, Crown §C8) or a carrier is defeated in war, the
+artifacts there may be CAPTURED by the victor: custody moves,
+provenance records CAPTURED (war, captor, place), and the
+captor may display them as TROPHIES (A1.2) — the Factions
+banner-concession precedent (the loser's banner displayed at
+the winner's hall) generalized to everything a hall can hold.
+Capture fires the Crown events of A5.1b both directions.
+**The vesting rule (Tyler's ruling R4, 2026-11-27):** an
+artifact dropped by a defeated or slain carrier and picked
+up by an enemy is mere POSSESSION, not capture. Capture —
+and with it trophy rights, the CAPTURED provenance entry and
+the A5.1b Crown events — vests only after the enemy side
+holds the artifact continuously for a full day
+(`artifacts.capture.vest-hours`, DESIGN DEFAULT 24). Before
+vesting, recovery by the owner's side is simple repossession
+and writes no capture history; a possession interrupted
+resets the clock.
+Peace terms may include artifact RETURN as a clause — the
+peace-terms GUI gains artifact clauses the way it lists
+privileged hostages by name (NPCs §28.14's precedent: persons
+as first-class peace clauses; artifacts join that list by the
+same pattern, cited). An artifact NOT returned at peace stays
+captured, lawfully: ransom (A7.3), a later war, or a thief
+(A8.1) are its roads home. Executing the parallel exactly:
+destroying a captured artifact is A9.1's worst class.
+
+## A9. Loss & destruction
+
+### A9.1 Destruction — permanent, priced, remembered
+
+An artifact item destroyed by the world (lava, fire, void,
+cactus, explosion, despawn past recovery) is DESTROYED: the
+record closes (state DESTROYED), the provenance takes its
+final entry, the Annals record it, and Crown takes the
+`REGALIA_DESTROYED` event where applicable (A5.1b). Design
+choices, stated plainly:
+- **Environmental destruction is REAL by default.** Carrying
+  the founding sword into a lava lake is a decision with a
+  price; a system that makes regalia fireproof makes carrying
+  them meaningless. The dropped-item despawn window for bound
+  items is EXTENDED (config, A12) so a battlefield death is
+  recoverable by whoever wins the field — destruction should
+  come from the world's hazards, not from a five-minute timer
+  nobody could beat.
+- **Deliberate destruction is an act.** A player who destroys
+  an artifact (the lava is aimed, not stumbled into — the
+  plugin cannot read intent, so ANY destruction of a CAPTURED
+  or STOLEN artifact by its non-owner custodian is treated as
+  deliberate) commits the system's worst ledger act, parallel
+  to executing a privileged hostage (NPCs §28.14: "the single
+  worst ledger entry the system has"): maximum grievance to
+  the owner line/faction, infamy input, and — for a RELIC —
+  desecration under Faith §F11 with its standing CB to every
+  co-religionist faction. Justice records it under the theft
+  article's family (destruction of another's property,
+  aggravated) for any court that gets them.
+- **No resurrection.** A destroyed artifact is never re-minted
+  with its history. A faction may commission a SUCCESSOR
+  (A3.1) — a new artifact whose provenance opens by citing the
+  destroyed one ("forged to replace <name>, lost to <cause>").
+  History continues; it does not rewind.
+Tyler ruled on the alternative (R2, 2026-11-27): destruction
+stays REAL as above — and a single artifact may be exempted
+from it by rite. That exemption is A9.3.
+
+### A9.3 The rite of preservation — making one artifact indestructible
+
+An artifact may be made INDESTRUCTIBLE by an officiated rite
+(Tyler's ruling R2, 2026-11-27):
+
+- **Venue and officiant:** a cathedral-tier temple (Faith
+  §F3) of the artifact's bound faith — for REGALIA, the
+  owning faction's state-faith cathedral; for an unbound
+  MASTERWORK, any cathedral whose faith does not forbid the
+  item's nature (Faith's tenets decide; Artifacts supplies
+  the request). A priest officiates (Faith's officiant
+  machinery, cited); the artifact's lawful holder presents
+  it — a thief cannot sanctify stolen goods.
+- **Cost:** heavy, and consumed — treasury money plus rare
+  materials burned at the altar (config, A12:
+  `artifacts.rite.cost` 2500, `artifacts.rite.material-days`
+  7 of preparation; both DESIGN DEFAULTS). The rite is a
+  project-grade expense for a permanent exemption.
+- **Effect:** the item becomes immune to environmental and
+  deliberate destruction alike — lava, fire, void, cactus,
+  explosion and despawn cannot take it, and a custodian's
+  attempt to destroy it simply fails. It can still be
+  STOLEN, captured (A8.3), ransomed, inherited and LOST
+  (A9.2) exactly as before: the rite removes death, not
+  drama. Provenance records SANCTIFIED (temple, officiant,
+  day). The rite is one-way; there is no un-sanctifying.
+
+### A9.2 Loss — the unknown grave
+
+An artifact unseen by reconciliation past the LOST threshold
+(config days, A12) becomes LOST: last known custody is its
+provenance tail, prestige publication stops (nobody is
+impressed by a crown nobody can find), and it waits in
+whatever chest, ruin or inventory corner the world left it
+in. A LOST artifact found is a custody event like any other —
+for seeded and extinct-line artifacts (A3.5, A7.2), the finder
+is recorded as a RECOVERED entry and holds it rightfully
+unless it is bound REGALIA/RELIC with a living owner, in which
+case the old law wakes up: keeping it is lawful salvage until
+the owner ransoms or sues (Justice) — the finder's name is in
+the ledger either way, which is the honest middle between
+"finders keepers" and "the crown's lawyers teleport in".
+
+## A10. Math — pure functions, as spec
+
+Three functions, all pure, all unit-tested with the build
+(the house math-as-spec discipline, NPCs §29.8 pattern):
+
+- **`FameMath.fame(record, today)`** → fame band (OBSCURE /
+  KNOWN / RENOWNED / LEGENDARY). Inputs: provenance entry
+  count weighted by entry class (a theft-and-ransom arc is
+  fame; ten quiet custody changes are not — class weights in
+  config), distinct holders count, age in days, mint band
+  (A3.1's maker/material start). Fame NEVER feeds a combat or
+  production number anywhere; it prices prestige weight,
+  ransom, and Annals thresholds only.
+- **`PrestigeMath.weight(artifact, custodyState)`** → the
+  A5.1a publication weight: class base (REGALIA > RELIC >
+  MASTERWORK/PRIZE > TROPHY-as-held) × fame multiplier ×
+  custody multiplier (DISPLAYED full, HELD reduced, VAULTED
+  least, LOST/DESTROYED zero). Stolen/captured artifacts
+  publish at a DISCOUNTED weight for the custodian
+  (`stolenWeightFactor`) — stolen glory is real glory, but
+  the world discounts it, and the discount is why ransom
+  (A7.3) can be the better business.
+- **`RansomMath.price(artifact, relation)`** → the A7.3
+  opening price: class base × fame multiplier × relation
+  factor (war captive > thief's fence > lawful captor —
+  relation classes in config). A price is an OFFER anchor,
+  not a value truth; negotiation is the parties' business.
+
+## A11. Surfaces — the Interface Law applied
+
+Standing rule (Crown SPEC, INTERFACE LAW): every player-facing
+function ships TWICE — GUI in the hub AND text command with
+full parity + tab completion; admin/RCON in addition;
+controller parity rides the GUI side. The parity line for this
+plugin: **no exceptions requested.**
+
+### A11.1 The /artifact hub (GUI) + /artifact command family
+
+Hub pages: **Registry** (search/browse all known artifacts —
+known = minted on this server; provenance of an artifact is
+readable by anyone who can hold the item or view its display,
+and by faction officers for their own regalia from anywhere;
+a thief's name appears only when attribution exists) ·
+**Mine** (your custody: held, vaulted, displayed, inherited-
+pending) · **Provenance** (the full ledger of one artifact,
+scrollable, with its fame band and current custody) ·
+**Commission** (post/track forging commissions, A3.1 — the
+Companies board is the system of record; this page is the
+artifact-shaped window onto it) · **Transfer** (gift, ransom
+offers in/out, inheritance claims) · **Display** (your display
+points, what rests on them, anchor/un-anchor).
+Text parity: `/artifact` (hub) · `/artifact list [mine|
+faction|faith|all]` · `/artifact info <name|id>` ·
+`/artifact provenance <name|id>` · `/artifact commission
+<...>` (mirrors the board flow) · `/artifact gift <artifact>
+<to>` · `/artifact ransom offer|accept|decline <...>` ·
+`/artifact display <artifact> <point>` / `undisplay` ·
+`/artifact claim-inheritance` — every subcommand tab-completed
+(artifact names from the registry, points from the caller's
+buildings), every GUI action reachable by command and vice
+versa.
+
+### A11.2 Hooks into existing hubs
+
+- **/f** gains a **Regalia page**: the faction's bound
+  artifacts, their custody, the faction's published artifact
+  prestige (A5.1a), and trophy shelf (what we hold of theirs,
+  what they hold of ours — the war panel's memory).
+- **/faith** gains a **Relics page**: the faith's relics, home
+  temples, which are enshrined vs lost — the directory §F6's
+  panel grows, it is not duplicated.
+- **/npc dynasty view** gains an **Heirlooms line** in the
+  family view: the line's artifacts by holder, beside the two
+  benefit channels (§28.13) — artifacts are a third, purely
+  historical channel and are labeled as such.
+- **Peace-terms GUI** (Factions): artifact return clauses
+  (A8.3). **Bounty board / case view** (Justice): artifact
+  theft cases carry the artifact's name and fame (A8.1).
+
+### A11.3 BlueMap — NONE, by law
+
+There are NO BlueMap markers for artifacts — not for relics,
+not for displayed trophies, not by owner opt-in (Tyler's
+ruling R5, 2026-11-27: "no markers, only word of mouth").
+A hall's trophy shelf is intelligence; where the founding
+sword rests is a thing the world learns by rumor, theft and
+war, never by opening a map. No config key exists for this.
+
+### A11.4 Admin / RCON
+
+`/artifact admin grant <class> <name> <to>` (A3.5, ledgered) ·
+`admin audit` (duplication + custody reconciliation report,
+runs A6.3 on demand) · `admin setstate <id> <state>` (story
+correction; every use is a provenance entry) · console status
+(counts by class/state) in the house pattern.
+
+## A12. Config — every number a DESIGN DEFAULT
+
+**Every value below is a DESIGN DEFAULT awaiting Tyler's
+ruling / the balance audit — none is presented as locked.**
+All keys under `artifacts.*`:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `artifacts.commission.days` | 3 | forging project length (daily cycles) |
+| `artifacts.commission.founding-discount` | 0.5 | A1.4 catch-up regalia cost factor |
+| `artifacts.despawn-minutes` | 30 | bound dropped-item despawn window (A9.1) |
+| `artifacts.lost-after-days` | 14 | unseen → LOST (A9.2) |
+| `artifacts.prestige.regalia` | 10 | PrestigeMath class base |
+| `artifacts.prestige.relic` | 8 | " |
+| `artifacts.prestige.masterwork` | 5 | " |
+| `artifacts.prestige.display-multiplier` | 1.0 | DISPLAYED custody weight |
+| `artifacts.prestige.held-multiplier` | 0.6 | HELD custody weight |
+| `artifacts.prestige.vault-multiplier` | 0.3 | VAULTED custody weight |
+| `artifacts.prestige.stolen-factor` | 0.5 | custodian discount (A10) |
+| `artifacts.fame.annals-threshold` | RENOWNED | Annals-worthy fame (A4.2) |
+| `artifacts.ransom.regalia-base` | 500 | RansomMath class bases |
+| `artifacts.ransom.relic-base` | 400 | " |
+| `artifacts.ransom.masterwork-base` | 150 | " |
+| `artifacts.display.points-per-building` | 1 | A6.2 allowance |
+| `artifacts.capture.vest-hours` | 24 | enemy possession → capture (A8.3, R4) |
+| `artifacts.rite.cost` | 2500 | rite of preservation, money (A9.3, R2) |
+| `artifacts.rite.material-days` | 7 | rite preparation, days (A9.3, R2) |
+
+Crown-side legitimacy deltas for A5.1b event classes live in
+CROWN's config (cited, not copied); Faith's relic drift term
+lives in FAITH's config; Justice's severity floor lives in
+JUSTICE's config. Each plugin prices its own domain.
+
+## A13. Invariants & tests (build slot)
+
+- **I1 Uniqueness:** after any mint/reconciliation/deletion,
+  live bound items per artifact id ≤ 1 (A2.3) — unit +
+  integration (simulated dupe).
+- **I2 No legitimacy API:** static + unit proof that Artifacts
+  writes Crown legitimacy ONLY as A5.1b event appends (the
+  Crown §C9 no-grind invariant, extended across the seam).
+- **I3 Provenance append-only:** no code path mutates or
+  removes a ledger entry; correction = new entry (A4.1).
+- **I4 Physicality:** no artifact state exists without a
+  custody fact; registry-only artifacts are impossible outside
+  LOST/DESTROYED bookkeeping (A0.1).
+- **I5 No faucet:** commissions consume materials + escrowed
+  money (transfers); ransom is a transfer; nothing in the
+  plugin creates currency or items beyond the minted artifact
+  itself (NPCs §5 discipline, cited).
+- Math suites: FameMath band edges, PrestigeMath custody/
+  stolen weights, RansomMath class/fame/relation pricing.
+- Flow suites: inheritance routing (citizen → child → line →
+  vault; player heir via designatedHeirOf; extinction →
+  LOST), theft → Justice case creation with evidence inputs,
+  capture at claim fall, ransom escrow atomicity (money and
+  item move together or not at all), dupe deletion (A2.3).
+
+## A14. Interlocks — cited, never re-implemented
+
+- **Crown §C4** legitimacy event ledger + no-grind invariant;
+  **§C1** liberty desire & **§C7** prestige map read the A5.1a
+  publication; **§C8** occupation defines capture ground;
+  **§C11/§28.13** succession defines regalia custody flow.
+- **Faith §F1/§F7** canonization facts & funerals; **§F2**
+  temple drift composition gains the relic fact; **§F3**
+  temple tiers are relic homes; **§F4** holy-site definition;
+  **§F11** desecration CB covers relic theft/destruction.
+- **NPCs §4.6.1** waterfall (money only — artifacts route
+  beside it); **§19** planner buildings & display points;
+  **§21.1** material chest consumption; **§24.3** pilgrim
+  requests; **§25.11** espionage theft missions & exposure;
+  **§28.11** heirs (`designatedHeirOf`); **§28.13** the LINE;
+  **§28.14** worst-ledger-entry precedent; **§28.15** heraldry
+  identity precedent.
+- **Justice §J2** theft article (aggravated class registered);
+  **§J3** evidence (`evidenceStrength` inputs), warrants,
+  bounties; **§J4** courts try artifact cases unchanged.
+- **Companies §6** contract board + escrow carry commissions
+  and ransom escrow pattern; **§11** theater (a famous smithy
+  is a public presence — flavor only).
+- **Factions** war states define theft vs capture (A8.2);
+  peace-terms GUI gains artifact clauses; the banner-
+  concession precedent (military addendum) is the trophy law's
+  ancestor.
+- **Core** Annals write seam (A4.2); guide book gains an
+  artifacts page in the book-update pass.
+
+## A15. Degradation matrix
+
+No Crown → prestige computed for local surfaces only; A5.1b
+events are dropped silently (no ledger exists to take them).
+No Faith → no RELIC mints; regalia/masterwork unaffected.
+No Justice → theft is grievance + provenance only; cases do
+not exist, bounties do not post. No NPCs → no citizen smiths
+(player-fulfilled commissions only), no citizen inheritance
+(player heir path only), no espionage theft (player raids
+only). No Companies → commissions post to the NPC smithy
+directly (no board, no escrow — poster confirmation only).
+No Factions → faction regalia/vaults/displays do not exist;
+personal masterworks, gifts and provenance still work. The
+plugin enables with ANY subset and says in console which
+interlocks are live (the Justice §J1 pattern).
+
+## OPEN QUESTIONS — RULING PASS 1 (Tyler, 2026-11-27)
+
+All seven questions below were ruled in Ruling Pass 1
+(2026-11-27 20:46 EST) and the design text above amended to
+match. Nothing in this section remains open.
+
+- **Q-A1 — Plugin name. RESOLVED (R1, Tyler 2026-11-27):**
+  its own plugin — **ArgutusArtifacts**. Confirmed.
+- **Q-A2 — Destruction rule (A9.1). RESOLVED (R2, Tyler
+  2026-11-27):** destruction is REAL, as designed — and a
+  RITE can make a single artifact indestructible (A9.3, the
+  rite of preservation: cathedral-tier venue, officiated,
+  heavy consumed cost). An indestructible artifact can still
+  be stolen, captured, ransomed and lost — never destroyed.
+- **Q-A3 — Dupes (A2.3). RESOLVED (R3, Tyler 2026-11-27):**
+  dupes are DELETED on detection. The struck-replica design
+  is removed; no replica state exists (A2.3 amended).
+- **Q-A4 — Player respawn death / capture. RESOLVED (R4,
+  Tyler 2026-11-27):** enemy pickup of a dropped artifact is
+  mere POSSESSION; CAPTURE vests only after the enemy holds
+  it for a full day (24h, `artifacts.capture.vest-hours`),
+  and only then do trophy rights, the CAPTURED entry and the
+  Crown events fire (A8.3 amended).
+- **Q-A5 — BlueMap markers (A11.3). RESOLVED (R5, Tyler
+  2026-11-27):** NO markers, ever — "only word of mouth."
+  A11.3 rewritten as law; the config option is removed.
+- **Q-A6 — Citizen holders of regalia. RESOLVED (R6, Tyler
+  2026-11-27):** citizens and NPC rulers MAY hold artifacts
+  and regalia, exactly as specced in A1.3. Confirmed.
+- **Q-A7 — Great Projects interplay. RESOLVED AND EXTENDED
+  (R7, Tyler's own addition, 2026-11-27):** there IS an
+  artifact-producing Great Project — a masterwork
+  forge-monument (NPCs §30.2, type 7) priced "extremely
+  extremely expensive" (Tyler's words), whose completion
+  mints one artifact through A3.6.

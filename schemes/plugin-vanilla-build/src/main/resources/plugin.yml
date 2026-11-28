@@ -1,0 +1,19 @@
+name: ArgutusSchemes
+version: 1.0.0
+main: com.argutus.schemes.ArgutusSchemes
+api-version: '1.21'
+author: Gord (for Argutus Gaming)
+description: ArgutusSchemes - espionage's offensive half for the Argutus stack. Four schemes (Fabricate Claim, Sway/Turn with the overt-bribe path for players, Undermine, Assassination - citizens only, never players) plus the HUNT counter-scheme in blind and suspicion-backed postures, all riding the daily cycle with signed authorizers, exposure inversion through Justice evidence and Crown legitimacy ledger events. Optional addon - the stack runs without it; espionage (Phase 9) stays the eyes, schemes are the hands.
+softdepend: [ArgutusFactions, ArgutusNpcs, ArgutusCrown, ArgutusJustice, Vault]
+commands:
+  schemes:
+    description: ArgutusSchemes hub - my schemes, start a scheme, HUNT, suspicion, overt bribe offers
+    usage: /schemes [help|list|info|start|abort|execute|activate|hunt|suspicion|bribe|admin]
+    permission: argutusschemes.use
+permissions:
+  argutusschemes.use:
+    description: Use /schemes
+    default: true
+  argutusschemes.admin:
+    description: Admin commands (/schemes admin ...)
+    default: op

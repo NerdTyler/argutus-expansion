@@ -1,0 +1,108 @@
+# ArgutusArtifacts 1.0.0 - named, unique, physical artifacts for the Argutus
+# stack. Every number from SPEC.md (A12) lives here; every value in the
+# artifacts.* table is a DESIGN DEFAULT awaiting Tyler's ruling / the balance
+# audit - none is presented as locked.
+# NO-MAINTENANCE LAW (A0.3): custody, display, inheritance and reconciliation
+# run on the daily cycle or on events already happening. An artifact asks
+# nothing of its holder except existing.
+# NO BLUEMAP MARKERS (A11.3, ruling R5): there is deliberately NO config key
+# for map markers - where an artifact rests is learned by rumor, theft and
+# war, never by opening a map.
+timezone: "America/Detroit"
+daily-reset-time: "04:00"        # the daily reconciliation runs here, Detroit time
+
+artifacts:
+  commission:
+    days: 3                      # A12: forging project length (daily cycles)
+    founding-discount: 0.5       # A12: A1.4 catch-up founding-regalia cost factor
+    base-cost: 300               # commission escrow anchor (poster-confirmed price
+                                 # is the contract's; this is the hub's default offer)
+    founding-window-days: 14     # a faction this young classes commissions REGALIA/founding
+  despawn-minutes: 30            # A12/A9.1: bound dropped-item despawn window
+  lost-after-days: 14            # A12/A9.2: unseen -> LOST
+  prestige:
+    regalia: 10                  # A12: PrestigeMath class bases
+    relic: 8                     # "
+    masterwork: 5                # "
+    prize: 5                     # A10: MASTERWORK/PRIZE share a tier
+    trophy: 3                    # A10 ordering: TROPHY-as-held is the lowest tier
+    display-multiplier: 1.0      # A12: DISPLAYED custody weight
+    held-multiplier: 0.6         # A12: HELD custody weight
+    vault-multiplier: 0.3        # A12: VAULTED custody weight
+    transit-multiplier: 0.3      # IN-TRANSIT/ESCROW publish like a vault
+    stolen-factor: 0.5           # A12/A10: custodian discount for stolen glory
+    fame-multipliers:            # A10: fame band -> prestige/ransom multiplier
+      OBSCURE: 0.5
+      KNOWN: 1.0
+      RENOWNED: 1.5
+      LEGENDARY: 2.5
+  fame:
+    # A10: provenance entry-class weights - a theft-and-ransom arc is fame;
+    # ten quiet custody changes are not. DEFAULT covers every other kind.
+    weights:
+      MINTED: 10
+      CANONIZED: 15
+      RECOVERED: 6
+      CAPTURED: 12
+      STOLEN: 8
+      RECOVERED-AFTER-THEFT: 8
+      RANSOMED: 10
+      INHERITED: 4
+      GIFTED: 3
+      TROPHY-DISPLAYED: 5
+      SANCTIFIED: 12
+      DESTROYED: 15
+      DEFAULT: 1
+    holder-bonus: 2              # per distinct holder in the ledger
+    age-bonus-per-day: 0.1       # capped by age-bonus-cap
+    age-bonus-cap: 20
+    band-known: 25               # fame score thresholds (A10 bands)
+    band-renowned: 60
+    band-legendary: 120
+    annals-threshold: RENOWNED   # A12/A4.2: ransoms at/above this fame reach the Annals
+  ransom:
+    regalia-base: 500            # A12: RansomMath class bases
+    relic-base: 400              # "
+    masterwork-base: 150         # "
+    prize-base: 150
+    trophy-base: 150
+    relation-factors:            # A10: war captive > lawful captor > thief's fence
+      WAR_CAPTIVE: 1.5
+      LAWFUL_CAPTOR: 1.0
+      THIEF_FENCE: 0.6
+  display:
+    points-per-building: 1       # A12/A6.2 allowance
+  capture:
+    vest-hours: 24               # A12/A8.3 (ruling R4): enemy possession -> capture
+  rite:
+    cost: 2500                   # A12/A9.3 (ruling R2): rite of preservation, money
+    material-days: 7             # A12/A9.3: rite preparation, days
+    material: NETHERITE_INGOT    # rare materials burned at the altar, with the cost
+    material-count: 4
+  seeded:
+    # A3.5: world artifacts seeded at install as LOST records with provenance.
+    # place: true + world/x/y/z pointing at a container puts the physical item
+    # in that container at first-run catch-up; place: false seeds the record
+    # only (its item is placed by an admin grant when the vault is built).
+    - name: "Crown of the Drowned King"
+      class: REGALIA
+      material: GOLDEN_HELMET
+      bound-kind: NONE
+      bound-id: ""
+      story: "Regalia of a dynasty that ended with no heirs; its vault waits under the water."
+      place: false
+      world: world
+      x: 0
+      y: 0
+      z: 0
+    - name: "Relic of the Nameless Saint"
+      class: RELIC
+      material: BONE
+      bound-kind: NONE
+      bound-id: ""
+      story: "A nameless saint's relic resting in a seeded cathedral, awaiting a faith to claim it."
+      place: false
+      world: world
+      x: 0
+      y: 0
+      z: 0

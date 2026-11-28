@@ -1,0 +1,19 @@
+name: ArgutusLetters
+version: 1.0.0-hybrid1
+main: com.argutus.letters.ArgutusLetters
+api-version: '1.21'
+author: Gord (for Argutus Gaming)
+description: ArgutusLetters - physical letters and the couriers who carry them. Real written books, real distance, real theft, laid over a diplomacy system whose instant channel is UNTOUCHED (SPEC L0 two-channel law). Tier 0 free mail, Tier 1 official correspondence, Tier 2 instruments of state (declaration of war, ultimatum, treaty, peace offer, ransom demand, alliance ratification R64). The letter-borne declaration bonus package (L7) is earned ONLY by hand-carried, risk-bearing delivery - the diplomatic pouch and any guaranteed channel earn ZERO bonuses (R61). Optional addon - the stack runs without it; Factions' instant diplomacy remains the whole of the law.
+softdepend: [ArgutusFactions, ArgutusCore, ArgutusCrown, ArgutusFaith, ArgutusJustice, ArgutusNpcs, Vault]
+commands:
+  letter:
+    description: ArgutusLetters hub - inbox, outbox, in-transit board, archive, composer, seals, mailbox
+    usage: /letter [help|compose|send|inbox|outbox|transit|archive|read|deliver|seal|mailbox|countersign|decline|decoy|desk|admin]
+    permission: argutusletters.use
+permissions:
+  argutusletters.use:
+    description: Use /letter
+    default: true
+  argutusletters.admin:
+    description: Admin commands (/letter admin ...)
+    default: op

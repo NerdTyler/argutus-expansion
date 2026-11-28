@@ -1,0 +1,19 @@
+name: ArgutusTournaments
+version: 1.0.0
+main: com.argutus.tournaments.ArgutusTournaments
+api-version: '1.21'
+author: Gord (for Argutus Gaming)
+description: ArgutusTournaments - called tournament events for the Argutus stack. A host faction spends treasury to stage a day of judged combat at a designated arena - brackets, the yield rule (citizen bouts are never lethal; deathmatch cards are opt-in and player-only, R27), war enemies admitted only by explicit invitation under truce (R28), champion winnings split faction + personal share (R29), both betting books - the system book with its cut burned and licensed company books (R30) - behind the law x faith GamblingGate, results in-game only (R31), renown shared across both servers (R32), and Director hosting for NPC factions (R33). Optional addon - the stack runs without it.
+softdepend: [ArgutusFactions, ArgutusCore, ArgutusNpcs, ArgutusFaith, ArgutusCompanies, ArgutusJustice, ArgutusCrown, Vault]
+commands:
+  tournament:
+    description: ArgutusTournaments hub - the board, entries, champions, brackets, the book, renown, results, host panels
+    usage: /tournament [help|upcoming|board|call|enter|withdraw|champion|bracket|results|bet|bets|renown|bar|invite|draw|start|suspend|resume|cancel|forfeit|admin]
+    permission: argutustournaments.use
+permissions:
+  argutustournaments.use:
+    description: Use /tournament
+    default: true
+  argutustournaments.admin:
+    description: Admin commands (/tournament admin ...)
+    default: op

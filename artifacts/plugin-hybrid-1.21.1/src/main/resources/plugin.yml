@@ -1,0 +1,19 @@
+name: ArgutusArtifacts
+version: 1.0.0-hybrid1
+main: com.argutus.artifacts.ArgutusArtifacts
+api-version: '1.21'
+author: Gord (for Argutus Gaming)
+description: ArgutusArtifacts - named, unique, PHYSICAL artifacts for the Argutus stack. One live bound item per artifact id, ever; an append-only provenance ledger; forging commissions, Faith canonization relics, charter discovery, tournament prizes, seeded world artifacts and the Great Work mint; capture that vests only after a full day in enemy hands; ransom through plugin escrow; inheritance that follows the line; destruction that is real unless the rite of preservation has been performed; dupes DELETED on detection. Effects are events into other systems' ledgers (Crown legitimacy EVENTS only - never a score), never auras. NO BlueMap markers, ever (R5). Optional addon - degrades per SPEC A15 with any subset of the stack.
+softdepend: [ArgutusFactions, ArgutusCore, ArgutusNpcs, ArgutusFaith, ArgutusCrown, ArgutusJustice, ArgutusCompanies, Vault]
+commands:
+  artifact:
+    description: ArgutusArtifacts hub - registry, your custody, provenance, commissions, transfer, display
+    usage: /artifact [help|list|info|provenance|commission|gift|ransom|display|undisplay|displaypoint|claim-inheritance|rite|admin]
+    permission: argutusartifacts.use
+permissions:
+  argutusartifacts.use:
+    description: Use /artifact
+    default: true
+  argutusartifacts.admin:
+    description: Admin commands (/artifact admin ...)
+    default: op

@@ -1,0 +1,30 @@
+# ArgutusBlockades 1.0.0 - naval blockades for the Argutus stack.
+# Every number from SPEC.md (B12) lives here. ALL values are DESIGN
+# DEFAULTS awaiting Tyler / the closing balance audit - none is locked.
+# NO-MAINTENANCE LAW: after the one commit decision, the daily cycle
+# owns transit, upkeep, decay, grievance accrual and offer expiry.
+# There are NO new daily player chores.
+timezone: "America/Detroit"
+daily-reset-time: "04:00"        # blockade daily cycle processed here, Detroit time
+
+blockade:
+  enabled: true                   # B2 gate master switch
+  min-ships: 1                    # B2.3
+  crew-per-ship: [4, 8, 14]       # B2.4, by ship tier 1/2/3
+  upkeep-per-ship-per-day: [10, 22, 40]  # B5, by tier
+  transit-days-per-hop: 1         # B3.1
+  share-window-days: 7            # B6 sea-trade share window
+  runner-premium-multiplier: 2.0  # B7 at full effectiveness
+  runner-tier-bonus: [0.10, 0.0, -0.05]  # B7, by tier
+  buyoff-immunity-days: 7         # B8.4 (R68)
+  buyoff-offer-expiry-days: 3     # B8.4
+  neutral-grievance-per-day: 1    # B9, per affected operator-faction
+  neutral-casus-threshold: 5      # B9 grievance steps to a recorded casus
+
+# B6 PROPOSED ArgutusCrown key (NOT applied by this plugin - the Crown
+# tree is owned by another pass; Blockades only SERVES the number via
+# its public blockadePressureOf(faction) API, house hook style):
+#   exhaustion:
+#     blockade-per-day: 0.8
+crown-proposal:
+  exhaustion-blockade-per-day: 0.8

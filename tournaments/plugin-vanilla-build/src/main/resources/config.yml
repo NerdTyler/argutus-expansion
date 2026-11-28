@@ -1,0 +1,48 @@
+# ArgutusTournaments 1.0.0 - called tournament events for the Argutus stack.
+# Every number from SPEC.md §T15 lives here. ALL of them are DESIGN
+# DEFAULTS awaiting Tyler's ruling and the closing balance audit -
+# nothing in this file is a Tyler-locked number.
+# NO-MAINTENANCE LAW: nothing ticks daily except the event-day
+# bracket draw on the 04:00 cycle; a server with no tournament
+# called has exactly zero tournament work running (§T13).
+timezone: "America/Detroit"
+daily-reset-time: "04:00"        # event-day processing runs on this cycle, Detroit time
+
+tournaments:
+  lead-time-days: 3              # §T3: the event day is this many days after the call
+  entry-closes-hours-before: 1   # §T4: entry window closes this long before the first bout
+  concurrent-per-faction: 1      # §T2: one grounds per faction hosts at a time
+  champions-per-faction: 2       # §T4: citizen champions a faction may enter per tournament
+  entry-fee: 25                  # §T3/T4: per format, when the format's entry mode is FEE
+  min-purse-seed: 250            # §T3: per format - a purse is never an insult
+  purse-split: [0.60, 0.25, 0.15]  # §T7: winner / runner-up / semifinalists (split evenly)
+  champion-personal-share: 0.25  # §T7/R29: a citizen champion's personal cut of their winnings
+  yield-health-fraction: 0.20    # §T5: bouts end at the yield - health fraction crossing this
+  bout-seconds: 180              # §T5: bout clock; expiry decides by health fraction, tie = draw
+  bout-gap-seconds: 30           # §T6: the reset beat between bouts on the card
+  ring-out-grace-seconds: 3      # §T5: outside the pit longer than this = ring-out
+  disconnect-grace-seconds: 60   # §T5: disconnected longer than this mid-bout = forfeit
+  kit-mode: HOST                 # §T5: HOST (identical kit, full renown) | OPEN (own gear, half renown)
+  open-kit-renown-multiplier: 0.5
+  melee-double-elim: false       # §T6: double-elimination melee on tier-2 grounds (host's call)
+  deathmatch-default: false      # §T5/R27: deathmatch cards are opt-in per call, player-only
+  npc-bouts: REAL_THEN_SIM       # §T5: citizen bouts are real in a loaded pit, simmed off-stage (marked simmed)
+  sim-rating-gap-floor: 3        # §T5: ladder steps a sim cannot upset past
+  book-house-cut: 0.10           # §T9: taken from each settled pool - BURNED on the system book,
+                                 # kept by a licensed company book (R30). Never paid to the host.
+  citizen-bet-cap: 50            # §T9: a citizen's stake cap (the citizen money loop)
+  safe-conduct-days: 1           # §T10: truce window = event day +/- this many days
+  grounds-radius: 48             # §T2/T10: the protected grounds region around the grounds point (blocks)
+  faith-gate: ""                 # §T9: HARD | ADVISORY - blank = the §T9 default (HARD for
+                                 # Theocracy hosts, ADVISORY otherwise)
+  renown-file: "renown.yml"      # §T8/R32: the SHARED renown store. At deploy time this file is
+                                 # shared between both servers (single-file bind mount, the
+                                 # races/wallet pattern) - an absolute path may be set instead.
+  caps: { melee: 32, archery: 32, archery-duel: 16, team-melee: 8, grand-melee: 32 }  # §T4 per-format entrant caps
+  team-size: 4                   # §T5: team melee team size
+  target-archery: { arrows-per-round: 5, rounds: 3, ring-radii: [0.5, 1.0, 1.5, 2.5] }  # §T5 target scoring rings (blocks from centre)
+  prize:
+    artifact: false              # §T12: per format at call; until ArgutusArtifacts ships the prize
+                                 # is a named mundane blade (interim fallback, §T12)
+    premium: 500                 # §T7/T12: artifact premium per prize format, paid into the purse
+                                 # escrow at call time (priced finally by Artifacts when it ships)
