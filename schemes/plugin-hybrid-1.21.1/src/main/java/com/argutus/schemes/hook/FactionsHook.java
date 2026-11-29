@@ -25,7 +25,7 @@ import java.util.logging.Logger;
  * If Factions is absent, available() is false and Schemes does not
  * enable its faction systems (a scheme is a faction act, §S1).
  */
-public final class FactionsHook {
+public final class FactionsHook implements RetryableHook {
 
     public record FactionInfo(UUID id, String name, String governmentId, UUID leader,
                               double treasuryBalance, Set<String> claims,
@@ -36,7 +36,10 @@ public final class FactionsHook {
     }
 
     private final Logger logger;
-    private boolean resolved, ok;
+    // 1.0.1 (HIGH-1): transients never latch; only a genuine post-enable
+    // reflective signature failure hard-caches (see HookLatch).
+    private final HookLatch latch = new HookLatch();
+    private boolean absentWarned, notReadyWarned, managerNullWarned;
     private Object plugin;
     private Object manager;
     private Method factionOfMethod, byIdMethod, allFactionsMethod, saveMethod;
@@ -47,17 +50,60 @@ public final class FactionsHook {
 
     public FactionsHook(Logger logger) { this.logger = logger; }
 
+    private boolean hardFail(String what, Exception e) {
+        latch.hardFail();
+        logger.warning("ArgutusFactions hook HARD-FAILED (" + what + ": " + e.getMessage()
+                + ") - genuine reflective signature failure against the ENABLED plugin; cached, will NOT retry"
+                + " (transient absences are never cached). Schemes faction systems off.");
+        return false;
+    }
+
     private boolean resolve() {
-        if (resolved) return ok;
-        resolved = true;
-        try {
-            Plugin p = Bukkit.getPluginManager().getPlugin("ArgutusFactions");
-            if (p == null) {
-                logger.warning("ArgutusFactions not present - ArgutusSchemes does not enable its faction systems (a scheme is a faction act, SPEC S1).");
-                return false;
+        if (latch.isConnected()) return true;
+        if (latch.isHardFailed()) return false;
+        Plugin p = Bukkit.getPluginManager().getPlugin("ArgutusFactions");
+        if (p == null) {
+            latch.noteTransient();
+            if (!absentWarned) {
+                absentWarned = true;
+                logger.warning("ArgutusFactions not present (yet) - Schemes faction systems wait for it (a scheme is a faction act, SPEC S1); will retry on next use.");
             }
+            return false;
+        }
+        if (!p.isEnabled()) {
+            latch.noteTransient();
+            if (!notReadyWarned) {
+                notReadyWarned = true;
+                logger.info("ArgutusFactions present but not enabled yet - factions hook will retry.");
+            }
+            return false;
+        }
+        // Target is ENABLED. manager() missing = genuine signature failure;
+        // manager() throwing or returning null = enable race, transient.
+        Object mgrObj;
+        try {
+            mgrObj = p.getClass().getMethod("manager").invoke(p);
+        } catch (NoSuchMethodException e) {
+            return hardFail("no manager() accessor", e);
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            latch.noteTransient();
+            if (!managerNullWarned) {
+                managerNullWarned = true;
+                logger.info("ArgutusFactions manager() not ready yet (" + e.getMessage() + ") - factions hook will retry.");
+            }
+            return false;
+        }
+        if (mgrObj == null) {
+            latch.noteTransient();
+            if (!managerNullWarned) {
+                managerNullWarned = true;
+                logger.info("ArgutusFactions manager() still null (mid-enable) - factions hook will retry.");
+            }
+            return false;
+        }
+        try {
             plugin = p;
-            manager = plugin.getClass().getMethod("manager").invoke(plugin);
+            manager = mgrObj;
             Class<?> mgr = manager.getClass();
             factionOfMethod = mgr.getMethod("factionOf", UUID.class);
             byIdMethod = mgr.getMethod("byId", UUID.class);
@@ -76,18 +122,21 @@ public final class FactionsHook {
             memberRankField = memberDataClass.getField("rank");
             try { espionageAccessMethod = plugin.getClass().getMethod("espionageAccessLevel", UUID.class, UUID.class); }
             catch (NoSuchMethodException ignored) { espionageAccessMethod = null; }
-            ok = true;
+            latch.connect();
             logger.info("ArgutusFactions hooked - Schemes live" + (espionageAccessMethod != null
                     ? " (Phase 9 espionageAccessLevel seam resolved)." : " (no espionageAccessLevel seam - NPCs/grant access fallback)."));
             return true;
         } catch (ReflectiveOperationException | RuntimeException e) {
-            logger.warning("ArgutusFactions hook failed (" + e.getMessage() + ") - Schemes faction systems off.");
-            ok = false;
-            return false;
+            return hardFail("core Factions signature probe", e);
         }
     }
 
     public boolean available() { return resolve(); }
+
+    @Override public String hookName() { return "ArgutusFactions"; }
+    @Override public boolean attemptConnect() { return available(); }
+    @Override public boolean isConnected() { return latch.isConnected(); }
+    @Override public boolean isHardFailed() { return latch.isHardFailed(); }
 
     /** True when the Phase 9 espionageAccessLevel seam resolved on the Factions plugin class. */
     public boolean espionageSeamPresent() { return resolve() && espionageAccessMethod != null; }

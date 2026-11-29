@@ -14,7 +14,7 @@ import com.argutus.tournaments.model.RenownRec;
 import org.bukkit.plugin.java.JavaPlugin;
 
 /**
- * ArgutusTournaments 1.0.0 — called tournament events for the
+ * ArgutusTournaments 1.0.2 — called tournament events for the
  * Argutus stack (SPEC.md §T1–§T17, rulings R27–R33). A separate
  * lightweight plugin, dual-variant like ArgutusCrown and
  * ArgutusJustice: it reads Factions, NPCs, Crown, Justice,
@@ -46,6 +46,10 @@ public final class ArgutusTournaments extends JavaPlugin {
         CompaniesHook companies = new CompaniesHook(getLogger());
         JusticeHook justice = new JusticeHook(getLogger());
         CrownHook crown = new CrownHook(getLogger());
+        // Log-only enable verdict (1.0.2, HIGH-1): hooks never latch a
+        // transient outcome, so this call cannot poison the Factions
+        // hook — it reports the state at enable and the hook keeps
+        // retrying on later use if Factions was not ready yet.
         boolean fOk = factions.available();
         manager = new TournamentsManager(this, factions, npcs, faith, core, vault, companies, justice, crown);
         manager.enable();

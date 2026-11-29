@@ -20,36 +20,58 @@ import java.util.logging.Logger;
  * Justice is absent the manager keeps the evidence lines in
  * SchemesData.evidenceRecords (intake-shaped, ready to file).
  */
-public final class JusticeHook {
+public final class JusticeHook implements RetryableHook {
     private final Logger logger;
-    private boolean resolved, ok;
+    // 1.0.1 (HIGH-1): transients never latch; only a genuine post-enable
+    // reflective signature failure hard-caches (see HookLatch).
+    private final HookLatch latch = new HookLatch();
+    private boolean absentWarned, notReadyWarned;
     private Object plugin;
     private Method recordOffenseMethod;
 
     public JusticeHook(Logger logger) { this.logger = logger; }
 
     private boolean resolve() {
-        if (resolved) return ok;
-        resolved = true;
-        try {
-            Plugin p = Bukkit.getPluginManager().getPlugin("ArgutusJustice");
-            if (p == null) {
-                logger.info("ArgutusJustice not present - scheme evidence is ledgered internally (intake-shaped).");
-                return false;
+        if (latch.isConnected()) return true;
+        if (latch.isHardFailed()) return false;
+        Plugin p = Bukkit.getPluginManager().getPlugin("ArgutusJustice");
+        if (p == null) {
+            latch.noteTransient();
+            if (!absentWarned) {
+                absentWarned = true;
+                logger.info("ArgutusJustice not present (yet) - scheme evidence is ledgered internally (intake-shaped); will retry on next use.");
             }
+            return false;
+        }
+        if (!p.isEnabled()) {
+            latch.noteTransient();
+            if (!notReadyWarned) {
+                notReadyWarned = true;
+                logger.info("ArgutusJustice present but not enabled yet - justice hook will retry.");
+            }
+            return false;
+        }
+        try {
             plugin = p;
             recordOffenseMethod = plugin.getClass().getMethod("recordOffense", String.class, String.class, String.class, String.class);
-            ok = true;
+            latch.connect();
             logger.info("ArgutusJustice hooked - scheme exposure files §J3 evidence through Justice intake.");
             return true;
         } catch (ReflectiveOperationException | RuntimeException e) {
-            logger.warning("ArgutusJustice hook failed (" + e.getMessage() + ") - evidence ledgered internally.");
-            ok = false;
+            latch.hardFail();
+            logger.warning("ArgutusJustice hook HARD-FAILED (" + e.getMessage()
+                    + ") - genuine reflective signature failure against the ENABLED plugin; cached, will NOT retry"
+                    + " (transient absences are never cached). Evidence ledgered internally.");
             return false;
         }
     }
 
     public boolean available() { return resolve(); }
+
+    @Override public String hookName() { return "ArgutusJustice"; }
+    @Override public boolean attemptConnect() { return available(); }
+    @Override public boolean isConnected() { return latch.isConnected(); }
+    @Override public boolean isHardFailed() { return latch.isHardFailed(); }
 
     /**
      * File an exposure evidence/offense record in the VICTIM faction's

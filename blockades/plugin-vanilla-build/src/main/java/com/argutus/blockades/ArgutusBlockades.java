@@ -12,7 +12,7 @@ import org.bukkit.plugin.java.JavaPlugin;
 import java.util.UUID;
 
 /**
- * ArgutusBlockades 1.0.1 - naval blockades for the Argutus stack
+ * ArgutusBlockades 1.0.2 - naval blockades for the Argutus stack
  * (SPEC B1-B14, rulings R67-R72). One war action inside a declared
  * war: a fleet commitment against an enemy port. Geography is the
  * gate - no port, no blockade; no fleet, no blockade.
@@ -54,6 +54,7 @@ public final class ArgutusBlockades extends JavaPlugin {
         JusticeHook justice = new JusticeHook(getLogger());
         CrownHook crown = new CrownHook(getLogger());
         VaultHook vault = new VaultHook(getLogger());
+        // HIGH-1: enable-path available() verdicts are log-only - transients never latch, so this cannot poison hook state.
         boolean fOk = factions.available();
         boolean nOk = npcs.available();
         manager = new BlockadesManager(this, factions, npcs, justice, crown, vault);

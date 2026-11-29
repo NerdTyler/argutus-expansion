@@ -30,7 +30,7 @@ import java.util.logging.Logger;
  * from the wars() elements' a/b accessors or fields, tolerantly;
  * TreasuryLedger: balance(), deposit(double), withdraw(double).
  */
-public final class FactionsHook {
+public final class FactionsHook implements RetryableHook {
 
     public record FactionInfo(UUID id, String name, UUID leader, Map<UUID, Integer> memberRanks, double treasuryBalance) {
         public int rankOf(UUID player) {
@@ -58,16 +58,28 @@ public final class FactionsHook {
 
     public FactionsHook(Logger logger) { this.logger = logger; }
 
+    private boolean warnedAbsent, warnedNotReady, warnedNoManager;
     private boolean resolve() {
         if (resolved) return ok;
-        resolved = true;
+        // HIGH-1 (NPCs 1.4.2 pattern): transients NEVER latch.
+        Plugin p = Bukkit.getPluginManager().getPlugin("ArgutusFactions");
+        if (p == null) {
+            if (!warnedAbsent) { warnedAbsent = true; logger.warning("ArgutusFactions not present (yet) - blockades cannot exist (a blockade is war state, SPEC B1); hook will retry."); }
+            return false;
+        }
+        if (!p.isEnabled()) {
+            if (!warnedNotReady) { warnedNotReady = true; logger.info("ArgutusFactions present but not enabled yet - hook will retry."); }
+            return false;
+        }
         try {
-            Plugin p = Bukkit.getPluginManager().getPlugin("ArgutusFactions");
-            if (p == null) {
-                logger.warning("ArgutusFactions not present - blockades cannot exist (a blockade is war state, SPEC B1).");
+            Object mgrObj = p.getClass().getMethod("manager").invoke(p);
+            if (mgrObj == null) {
+                if (!warnedNoManager) { warnedNoManager = true; logger.info("ArgutusFactions manager() still null - hook will retry."); }
                 return false;
             }
-            manager = p.getClass().getMethod("manager").invoke(p);
+            manager = mgrObj;
+            // Genuine post-enable reflective failure from here on may hard-cache.
+            resolved = true;
             Class<?> mgr = manager.getClass();
             factionOfMethod = mgr.getMethod("factionOf", UUID.class);
             byIdMethod = mgr.getMethod("byId", UUID.class);
@@ -84,13 +96,17 @@ public final class FactionsHook {
             logger.info("ArgutusFactions hooked - blockade war state live.");
             return true;
         } catch (ReflectiveOperationException | RuntimeException e) {
-            logger.warning("ArgutusFactions hook failed (" + e.getMessage() + ") - blockade commits will be refused.");
-            ok = false;
+            resolved = true; ok = false;
+            logger.warning("HARD FAILURE (cached): ArgutusFactions enabled but reflective signature resolution failed (" + e.getMessage() + ") - blockade commits will be refused until restart.");
             return false;
         }
     }
 
     public boolean available() { return resolve(); }
+    @Override public String hookName() { return "ArgutusFactions"; }
+    @Override public boolean attemptConnect() { return available(); }
+    @Override public boolean isConnected() { return resolved && ok; }
+    @Override public boolean isHardFailed() { return resolved && !ok; }
 
     private FactionInfo infoOf(Object faction) {
         if (faction == null) return null;

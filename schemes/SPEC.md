@@ -816,3 +816,42 @@ reaches the target on initiation/progress/success).
   Blind standing HUNT and suspicion-backed HUNT coexist;
   §S3.4 prices the difference (blind costs more, pressures
   weaker — DESIGN DEFAULTS).
+
+## S17. Audit-fix record — 1.0.1 / 1.0.1-hybrid1 (2026-11-28, STAGED not deployed)
+
+Implements the Schemes lane of Tyler's 2026-11-28 audit-fix sweep
+(audit: ~/workspace/argutus-audit-2026-11-28.md). No locked design
+number or mechanic changed; the bribe money path (verified SAFE by
+the audit — withdraw → checked deposit → refund-on-failure) was
+not touched.
+
+- **HIGH-1 (hooks):** every hook (Factions, Crown, Justice, NPCs,
+  the NPCs espionage seam, Vault) was lazy-starvable + cache-first;
+  CrownHook was additionally a verified null-seam (a null
+  manager() mid-enable NPE'd into a permanent "absent" latch).
+  All hooks now resolve through the shared HookLatch state machine
+  (hook/HookLatch.java, hook/RetryableHook.java — the ArgutusNPCs
+  1.4.2 pattern): transients (target absent / not yet enabled /
+  manager() null or throwing) NEVER latch and retry on next use;
+  only a genuine post-enable reflective signature failure
+  hard-caches, logged with a distinguishing HARD-FAILED line.
+  Enable-path available() calls can no longer poison state.
+  VaultHook's one-shot `tried` latch (froze "no economy provider
+  registered yet" forever) is gone the same way. NpcsHook's
+  record-shape probe now latches only when the id() accessor
+  actually resolved.
+- **MED-7 (daily watermark):** the scheduler stamped
+  lastDailyDate BEFORE the cycle body and the body's own save
+  persisted it, so a partial cycle read as done. Now the stamp
+  advances only after the body fully succeeds
+  (logic/DailyStamp.java: due / stampAfterSuccess); a body
+  exception is logged, the day stays un-done, and the next check
+  retries it. Saves inside the body persist the OLD stamp.
+- **MED-8 (atomic saves):** SchemesStore.save() writes a sibling
+  temp file and atomically renames it onto schemes.yml (plain
+  replacing move as fallback) instead of writing directly onto
+  the live file.
+
+Tests: 50 per variant (was 36) — +HookLatchTest 6, +DailyStampTest
+5, +SchemesStoreTest 3 — all green on both variants. Jars staged
+at staged-auditsweep/ (+ ThinkPad .new files); NOT deployed.

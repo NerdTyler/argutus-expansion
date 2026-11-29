@@ -4,10 +4,16 @@ import org.bukkit.configuration.file.YamlConfiguration;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/** YAML persistence for LettersData (letters.yml) — house pattern, mirrors JusticeStore. */
+/** YAML persistence for LettersData (letters.yml) — house pattern, mirrors JusticeStore.
+ *  MED-8 (audit 2026-11-28): save() writes a temp file in the same
+ *  directory and atomically renames it over the live file, so a
+ *  crash/power-loss mid-save can never corrupt the only copy. */
 public final class LettersStore {
     private final File file;
 
@@ -28,6 +34,13 @@ public final class LettersStore {
         }
         m.put("lastDailyDate", y.getString("lastDailyDate", ""));
         m.put("letterSeq", y.getInt("letterSeq", 0));
+        // MED-9 persisted delivery state (absent in pre-1.0.1 saves -> empty defaults in fromMap)
+        m.put("interceptResolved", y.getStringList("interceptResolved"));
+        m.put("bookClaimed", y.getStringList("bookClaimed"));
+        var rsec = y.getConfigurationSection("routes");
+        Map<String, Object> rsub = new LinkedHashMap<>();
+        if (rsec != null) for (String k : rsec.getKeys(false)) rsub.put(k, rsec.getStringList(k));
+        m.put("routes", rsub);
         return LettersData.fromMap(m);
     }
 
@@ -35,6 +48,14 @@ public final class LettersStore {
         YamlConfiguration y = new YamlConfiguration();
         for (Map.Entry<String, Object> e : d.toMap().entrySet()) y.set(e.getKey(), e.getValue());
         file.getParentFile().mkdirs();
-        y.save(file);
+        // MED-8: temp file in the SAME directory + atomic rename.
+        File tmp = new File(file.getParentFile(), file.getName() + ".tmp");
+        y.save(tmp);
+        try {
+            Files.move(tmp.toPath(), file.toPath(),
+                    StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } catch (AtomicMoveNotSupportedException e) {
+            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING);
+        }
     }
 }

@@ -20,18 +20,30 @@ import java.util.logging.Logger;
 public final class VaultHook {
     private final Logger logger;
     private Economy economy;
-    private boolean tried;
+    private boolean absentWarned, providerWarned;
 
     public VaultHook(Logger logger) { this.logger = logger; }
 
     private Economy economy() {
-        if (tried) return economy;
-        tried = true;
-        if (Bukkit.getPluginManager().getPlugin("Vault") != null) {
-            var rsp = Bukkit.getServicesManager().getRegistration(Economy.class);
-            if (rsp != null) economy = rsp.getProvider();
+        if (economy != null) return economy;
+        // 1.0.2 hook discipline (audit HIGH-1, the ArgutusNPCs 1.4.2 pattern): TRANSIENT outcomes (target plugin absent, present but not yet enabled, manager still null, Vault present but no economy provider registered yet) are NEVER latched — the next call retries. Only a GENUINE reflective signature failure against an ENABLED target hard-caches, with a log line saying so.
+        var vaultPlugin = Bukkit.getPluginManager().getPlugin("Vault");
+        if (vaultPlugin == null || !vaultPlugin.isEnabled()) {
+            if (!absentWarned) {
+                absentWarned = true;
+                logger.info("Vault not present/enabled (yet) - Tournaments player-balance money retries on next use (treasury money still works).");
+            }
+            return null;
         }
-        if (economy == null) logger.info("Vault economy not present - Tournaments player-balance money is OFF (treasury money still works).");
+        var rsp = Bukkit.getServicesManager().getRegistration(Economy.class);
+        if (rsp == null || rsp.getProvider() == null) {
+            if (!providerWarned) {
+                providerWarned = true;
+                logger.info("Vault present but no economy provider registered (yet) - Tournaments player-balance money retries on next use.");
+            }
+            return null;
+        }
+        economy = rsp.getProvider();
         return economy;
     }
 

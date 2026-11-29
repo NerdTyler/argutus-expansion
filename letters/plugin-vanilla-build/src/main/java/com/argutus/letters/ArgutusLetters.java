@@ -3,6 +3,7 @@ package com.argutus.letters;
 import com.argutus.letters.command.LettersCommand;
 import com.argutus.letters.gui.LettersHub;
 import com.argutus.letters.hook.CoreHook;
+import com.argutus.letters.hook.HookRetryDriver;
 import com.argutus.letters.hook.CrownHook;
 import com.argutus.letters.hook.FaithHook;
 import com.argutus.letters.hook.FactionsHook;
@@ -16,7 +17,7 @@ import org.bukkit.plugin.java.JavaPlugin;
 import java.util.UUID;
 
 /**
- * ArgutusLetters 1.0.0 — physical letters and the couriers who carry
+ * ArgutusLetters 1.0.1 — physical letters and the couriers who carry
  * them (SPEC.md §L0–§L16, rulings R61–R66). Separate jar, softdepends
  * on ArgutusFactions / ArgutusCrown / ArgutusFaith / ArgutusNPCs /
  * ArgutusCore / ArgutusJustice / Vault and degrades per the §L1
@@ -48,6 +49,7 @@ import java.util.UUID;
  */
 public final class ArgutusLetters extends JavaPlugin {
     private LettersManager manager;
+    private HookRetryDriver hookDriver;
 
     @Override
     public void onEnable() {
@@ -58,11 +60,23 @@ public final class ArgutusLetters extends JavaPlugin {
         NpcsHook npcs = new NpcsHook(getLogger());
         CoreHook core = new CoreHook(getLogger());
         VaultHook vault = new VaultHook(getLogger());
+        // HIGH-1 (audit 2026-11-28): these enable-path available() calls are
+        // LOG-ONLY verdicts — under the RetryableHook pattern a transient
+        // outcome never latches, and the HookRetryDriver below is the
+        // guaranteed later caller until every hook settles.
         boolean fOk = factions.available();
         boolean cOk = crown.available();
         boolean faOk = faith.available();
         boolean nOk = npcs.available();
         core.available();
+        vault.available();
+        hookDriver = new HookRetryDriver(this,
+                java.util.List.of(factions, crown, faith, npcs, core, vault),
+                getConfig().getLong("hooks.retry-interval-ticks", 300L),
+                getConfig().getInt("hooks.retry-max-attempts", 40),
+                name -> getLogger().info("Letters hook connected late: " + name
+                        + " (subsystems reading it dynamically are live from this moment)."));
+        hookDriver.start(100L);
         manager = new LettersManager(this, factions, crown, faith, npcs, core, vault);
         manager.enable();
         LettersHub hub = new LettersHub(manager);
@@ -84,7 +98,10 @@ public final class ArgutusLetters extends JavaPlugin {
     }
 
     @Override
-    public void onDisable() { if (manager != null) manager.disable(); }
+    public void onDisable() {
+        if (hookDriver != null) hookDriver.stop();
+        if (manager != null) manager.disable();
+    }
 
     /** House-pattern accessor for reflective consumers. */
     public LettersManager manager() { return manager; }

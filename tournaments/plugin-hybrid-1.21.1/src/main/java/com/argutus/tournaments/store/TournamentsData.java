@@ -1,6 +1,7 @@
 package com.argutus.tournaments.store;
 
 import com.argutus.tournaments.model.BoutRec;
+import com.argutus.tournaments.model.PayoutRec;
 import com.argutus.tournaments.model.EntrantRec;
 import com.argutus.tournaments.model.StakeRec;
 import com.argutus.tournaments.model.TournamentRec;
@@ -31,12 +32,13 @@ public final class TournamentsData {
     public final List<EntrantRec> entrants = new ArrayList<>();
     public final List<BoutRec> bouts = new ArrayList<>();
     public final List<StakeRec> stakes = new ArrayList<>();
+    public final List<PayoutRec> pendingPayouts = new ArrayList<>();
     public final List<String> bookLedger = new ArrayList<>();
     public final List<String> refereeFlags = new ArrayList<>();
     public final Map<String, String> pendingPrizes = new LinkedHashMap<>();
 
     public String lastDailyDate = "";
-    public int tournamentSeq, entrantSeq, boutSeq, stakeSeq;
+    public int tournamentSeq, entrantSeq, boutSeq, stakeSeq, payoutSeq;
 
     // ---- lookups ----
 
@@ -134,6 +136,8 @@ public final class TournamentsData {
         m.put("entrantSeq", entrantSeq);
         m.put("boutSeq", boutSeq);
         m.put("stakeSeq", stakeSeq);
+        List<Map<String, Object>> l5 = new ArrayList<>(); pendingPayouts.forEach(r -> l5.add(r.toMap())); m.put("payouts", l5);
+        m.put("payoutSeq", payoutSeq);
         return m;
     }
 
@@ -153,6 +157,8 @@ public final class TournamentsData {
         d.entrantSeq = intOf(m.get("entrantSeq"));
         d.boutSeq = intOf(m.get("boutSeq"));
         d.stakeSeq = intOf(m.get("stakeSeq"));
+        for (Map<String, Object> r : mapList(m.get("payouts"))) { PayoutRec x = PayoutRec.fromMap(r); if (x != null) d.pendingPayouts.add(x); }
+        d.payoutSeq = intOf(m.get("payoutSeq"));
         return d;
     }
 

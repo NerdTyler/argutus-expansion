@@ -19,9 +19,10 @@ import java.util.logging.Logger;
  * this plugin's own (A7.3 mirrors the section 6 pattern; it does
  * not depend on the board being up).
  */
-public final class CompaniesHook {
+public final class CompaniesHook implements RetryableHook {
     private final Logger logger;
     private boolean resolved, ok;
+    private boolean absentWarned, notReadyWarned, managerNullWarned;
     private Object target;
     private Method postMethod;
 
@@ -29,15 +30,37 @@ public final class CompaniesHook {
 
     private boolean resolve() {
         if (resolved) return ok;
+        Plugin p = Bukkit.getPluginManager().getPlugin("ArgutusCompanies");
+        if (p == null) {
+            if (!absentWarned) { absentWarned = true;
+                logger.info("ArgutusCompanies not present (yet) - commissions post to the smithy directly, no board, no escrow (A15); will retry."); }
+            return false;
+        }
+        if (!p.isEnabled()) {
+            if (!notReadyWarned) { notReadyWarned = true;
+                logger.info("ArgutusCompanies present but not enabled yet - companies hook will retry."); }
+            return false;
+        }
+        Object mgr = null;
+        boolean managerSeam = false;
+        try {
+            java.lang.reflect.Method mm = p.getClass().getMethod("manager");
+            managerSeam = true;
+            mgr = mm.invoke(p);
+        } catch (NoSuchMethodException ignored) {
+            // No manager() seam on this build - plugin-only search below is the tolerant path.
+        } catch (ReflectiveOperationException e) {
+            if (!managerNullWarned) { managerNullWarned = true;
+                logger.info("ArgutusCompanies manager() not ready yet - companies hook will retry, NOT cached."); }
+            return false;
+        }
+        if (managerSeam && mgr == null) {
+            if (!managerNullWarned) { managerNullWarned = true;
+                logger.info("ArgutusCompanies manager() is null (not finished enabling) - companies hook will retry, NOT cached."); }
+            return false;
+        }
         resolved = true;
         try {
-            Plugin p = Bukkit.getPluginManager().getPlugin("ArgutusCompanies");
-            if (p == null) {
-                logger.info("ArgutusCompanies not present - commissions post to the smithy directly, no board, no escrow (A15).");
-                return false;
-            }
-            Object mgr = null;
-            try { mgr = p.getClass().getMethod("manager").invoke(p); } catch (ReflectiveOperationException ignored) {}
             for (Object t : new Object[]{p, mgr}) {
                 if (t == null) continue;
                 for (String name : new String[]{"postContract", "postBoardContract", "postCommission"}) {
@@ -54,13 +77,18 @@ public final class CompaniesHook {
                     + (postMethod == null ? " (no board-post surface on this build - commissions stay on the internal record, A15)." : "."));
             return true;
         } catch (RuntimeException e) {
-            logger.warning("ArgutusCompanies hook failed (" + e.getMessage() + ") - commissions internal only.");
+            logger.warning("ArgutusCompanies hook HARD-CACHED (genuine post-enable failure; will not retry) (" + e.getMessage() + ") - commissions internal only.");
             ok = false;
             return false;
         }
     }
 
     public boolean available() { return resolve(); }
+
+    @Override public String hookName() { return "ArgutusCompanies"; }
+    @Override public boolean attemptConnect() { return available(); }
+    @Override public boolean isConnected() { return resolved && ok; }
+    @Override public boolean isHardFailed() { return resolved && !ok; }
 
     /** Post a commission to the board when a surface is bound; false = internal record only. */
     public boolean postToBoard(String commissionId, String posterName, double escrow, String description) {

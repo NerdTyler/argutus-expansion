@@ -21,6 +21,7 @@ import java.util.logging.Logger;
 public final class CrownHook {
     private final Logger logger;
     private boolean resolved, ok, warned;
+    private boolean notReadyWarned;
     private Object plugin;
     private Method ledgerMethod;
     private int ledgerArity;
@@ -29,10 +30,15 @@ public final class CrownHook {
 
     private boolean resolve() {
         if (resolved) return ok;
+        // 1.0.2 hook discipline (audit HIGH-1, the ArgutusNPCs 1.4.2 pattern): TRANSIENT outcomes (target plugin absent, present but not yet enabled, manager still null, Vault present but no economy provider registered yet) are NEVER latched — the next call retries. Only a GENUINE reflective signature failure against an ENABLED target hard-caches, with a log line saying so.
+        Plugin p = Bukkit.getPluginManager().getPlugin("ArgutusCrown");
+        if (p == null) return false; // skipped silently (§T8) — and NOT latched: Crown may arrive later
+        if (!p.isEnabled()) {
+            if (!notReadyWarned) { notReadyWarned = true; logger.info("ArgutusCrown present but not enabled yet - triumph hook will retry."); }
+            return false;
+        }
         resolved = true;
         try {
-            Plugin p = Bukkit.getPluginManager().getPlugin("ArgutusCrown");
-            if (p == null) return false; // skipped silently (§T8)
             plugin = p;
             // Try the ledger-append shapes Crown might expose; first match wins.
             for (String name : new String[]{"appendEventLedger", "recordLedgerEvent", "appendLedger", "recordEvent"}) {
@@ -48,7 +54,7 @@ public final class CrownHook {
                 if (ledgerMethod != null) break;
             }
             if (ledgerMethod == null) {
-                if (!warned) { warned = true; logger.warning("ArgutusCrown present but no event-ledger append API found - triumph entries skipped (§T8)."); }
+                if (!warned) { warned = true; logger.warning("ArgutusCrown present and ENABLED but no event-ledger append API found — GENUINE signature failure, cached for this session - triumph entries skipped (§T8)."); }
                 return false;
             }
             ok = true;

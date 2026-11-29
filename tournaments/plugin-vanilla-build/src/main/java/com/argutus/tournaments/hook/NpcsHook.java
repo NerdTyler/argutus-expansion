@@ -33,6 +33,7 @@ public final class NpcsHook {
 
     private final Logger logger;
     private boolean resolved, ok;
+    private boolean absentWarned, notReadyWarned;
     private Object manager;
     private Method recordsMethod, townMethod;
     private Method rKind, rOwnerType, rOwnerId, rState, rId, rName;
@@ -43,19 +44,29 @@ public final class NpcsHook {
 
     private boolean resolve() {
         if (resolved) return ok;
+        // 1.0.2 hook discipline (audit HIGH-1, the ArgutusNPCs 1.4.2 pattern): TRANSIENT outcomes (target plugin absent, present but not yet enabled, manager still null, Vault present but no economy provider registered yet) are NEVER latched — the next call retries. Only a GENUINE reflective signature failure against an ENABLED target hard-caches, with a log line saying so.
+        Plugin plugin = Bukkit.getPluginManager().getPlugin("ArgutusNpcs");
+        if (plugin == null) {
+            if (!absentWarned) { absentWarned = true; logger.info("ArgutusNpcs not present (yet) - Tournaments has no citizens to prosecute; player courts/prisons still work; hook retries on next use."); }
+            return false;
+        }
+        if (!plugin.isEnabled()) {
+            if (!notReadyWarned) { notReadyWarned = true; logger.info("ArgutusNpcs present but not enabled yet - hook will retry."); }
+            return false;
+        }
         resolved = true;
         try {
-            Plugin plugin = Bukkit.getPluginManager().getPlugin("ArgutusNpcs");
-            if (plugin == null) {
-                logger.info("ArgutusNpcs not present - Tournaments has no citizens to prosecute; player courts/prisons still work.");
-                return false;
-            }
             try { manager = plugin.getClass().getMethod("manager").invoke(plugin); }
             catch (NoSuchMethodException e) {
                 // Fall back to the manager field, like Faith's hook tolerates.
                 var f = plugin.getClass().getDeclaredField("manager");
                 f.setAccessible(true);
                 manager = f.get(plugin);
+            }
+            if (manager == null) {
+                resolved = false; // enabled but manager seam still null: transient, retry next call
+                logger.info("ArgutusNpcs enabled but manager still null - hook will retry.");
+                return false;
             }
             recordsMethod = manager.getClass().getMethod("records");
             try { townMethod = manager.getClass().getMethod("town"); } catch (NoSuchMethodException ignored) { townMethod = null; }
@@ -71,7 +82,7 @@ public final class NpcsHook {
             logger.info("ArgutusNpcs hooked - Tournaments citizen prosecutions + prisoner migration live.");
             return true;
         } catch (ReflectiveOperationException | RuntimeException e) {
-            logger.warning("ArgutusNpcs hook failed (" + e.getMessage() + ") - citizen inputs read as empty.");
+            logger.warning("ArgutusNpcs present and ENABLED but its API could not be resolved — GENUINE signature failure, cached for this session (" + e.getMessage() + ") - citizen inputs read as empty.");
             ok = false;
             return false;
         }

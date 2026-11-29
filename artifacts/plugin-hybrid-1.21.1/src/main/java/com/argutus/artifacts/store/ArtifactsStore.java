@@ -4,6 +4,9 @@ import org.bukkit.configuration.file.YamlConfiguration;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -41,6 +44,15 @@ public final class ArtifactsStore {
         Map<String, Object> m = d.toMap();
         for (Map.Entry<String, Object> e : m.entrySet()) y.set(e.getKey(), e.getValue());
         file.getParentFile().mkdirs();
-        y.save(file);
+        // Audit sweep 1.0.1 (MED-8): temp file + atomic rename — a crash
+        // mid-save can never tear the plugin's only copy of its dataset.
+        File tmp = new File(file.getParentFile(), file.getName() + ".tmp");
+        y.save(tmp);
+        try {
+            Files.move(tmp.toPath(), file.toPath(),
+                    StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } catch (AtomicMoveNotSupportedException e) {
+            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING);
+        }
     }
 }

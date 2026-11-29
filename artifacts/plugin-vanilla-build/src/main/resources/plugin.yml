@@ -1,5 +1,5 @@
 name: ArgutusArtifacts
-version: 1.0.0
+version: 1.0.1
 main: com.argutus.artifacts.ArgutusArtifacts
 api-version: '1.21'
 author: Gord (for Argutus Gaming)

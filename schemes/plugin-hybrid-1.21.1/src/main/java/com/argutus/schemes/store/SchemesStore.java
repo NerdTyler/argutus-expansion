@@ -4,6 +4,10 @@ import org.bukkit.configuration.file.YamlConfiguration;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -35,7 +39,27 @@ public final class SchemesStore {
         YamlConfiguration y = new YamlConfiguration();
         Map<String, Object> m = d.toMap();
         for (Map.Entry<String, Object> e : m.entrySet()) y.set(e.getKey(), e.getValue());
-        file.getParentFile().mkdirs();
-        y.save(file);
+        writeAtomically(file, y.saveToString());
+    }
+
+    /**
+     * MED-8 fix (1.0.1): write to a sibling temp file, then rename
+     * onto the live file — a crash/power-loss mid-save can no longer
+     * tear the plugin's only copy of its dataset (the 1.0.0 code
+     * wrote directly onto the live file). Falls back to a plain
+     * replacing move on filesystems without atomic rename. Static
+     * and file-only so the discipline is unit-testable.
+     */
+    static void writeAtomically(File target, String content) throws IOException {
+        File parent = target.getAbsoluteFile().getParentFile();
+        if (parent != null) parent.mkdirs();
+        File tmp = new File(parent, target.getName() + ".tmp");
+        Files.writeString(tmp.toPath(), content, StandardCharsets.UTF_8);
+        try {
+            Files.move(tmp.toPath(), target.toPath(),
+                    StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } catch (AtomicMoveNotSupportedException e) {
+            Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
+        }
     }
 }

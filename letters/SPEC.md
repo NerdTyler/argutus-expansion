@@ -944,3 +944,14 @@ yours.
 **RESOLVED (R66, Tyler 2026-11-27): the draft stands.**
 A broken seal voids the BONUS, never the act — theft informs
 and shames; it does not veto a war. No design change.
+
+---
+
+## Changelog
+
+### 1.0.1 / 1.0.1-hybrid1 (2026-11-28, audit fix sweep)
+Fixes from the 2026-11-28 codebase audit (~/workspace/argutus-audit-2026-11-28.md). No locked design number or mechanic changed.
+- **HIGH-1 (Letters hooks):** all six hooks (Factions, Crown, Faith, NPCs, Core, Vault) converted to the NPCs 1.4.2 RetryableHook pattern — transients (target absent / not yet enabled / manager() or data() null / Vault provider not yet registered) NEVER latch; only genuine post-enable reflective signature failures hard-cache, with a distinguishing "HARD FAILURE (cached)" log line. Enable-path available() calls are log-only and cannot poison state. A HookRetryDriver (config hooks.retry-interval-ticks 300 / hooks.retry-max-attempts 40, additive keys) retries pending hooks until they settle. New pure logic: logic/HookRetryMath (+9 tests).
+- **MED-8:** LettersStore.save() now writes a temp file in the same directory and atomically renames it over letters.yml (fallback to plain replace where ATOMIC_MOVE is unsupported) — a crash mid-save can no longer corrupt the only copy.
+- **MED-9:** delivery state is persisted in the Letters store (LettersData: interceptResolved, bookClaimed, routes). An intercept outcome is rolled at most once ever, a claimed book stays claimed (claimBook saves immediately), and route legs survive restart. Migration-safe: pre-1.0.1 saves lack the keys and default empty (pre-fix behavior), so no outcome for a letter already delivered is retroactively changed.
+- Tests: 49 per variant (was 38), all green on both variants.

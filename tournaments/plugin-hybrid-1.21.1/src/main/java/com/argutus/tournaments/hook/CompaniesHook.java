@@ -36,6 +36,7 @@ public final class CompaniesHook {
 
     private final Logger logger;
     private boolean resolved, ok;
+    private boolean absentWarned, notReadyWarned;
     private Object manager;
     private Method companiesM, byIdM, saveM;
     private Method cId, cName, cCeo, cIndustry, cTreasury, cTreasuryDeposit, cTreasuryWithdraw, cMemberCount;
@@ -44,14 +45,24 @@ public final class CompaniesHook {
 
     private boolean resolve() {
         if (resolved) return ok;
+        // 1.0.2 hook discipline (audit HIGH-1, the ArgutusNPCs 1.4.2 pattern): TRANSIENT outcomes (target plugin absent, present but not yet enabled, manager still null, Vault present but no economy provider registered yet) are NEVER latched — the next call retries. Only a GENUINE reflective signature failure against an ENABLED target hard-caches, with a log line saying so.
+        Plugin plugin = Bukkit.getPluginManager().getPlugin("ArgutusCompanies");
+        if (plugin == null) {
+            if (!absentWarned) { absentWarned = true; logger.info("ArgutusCompanies not present (yet) - Tournaments private (company-run) prisons are OFF; hook retries on next use."); }
+            return false;
+        }
+        if (!plugin.isEnabled()) {
+            if (!notReadyWarned) { notReadyWarned = true; logger.info("ArgutusCompanies present but not enabled yet - hook will retry."); }
+            return false;
+        }
         resolved = true;
         try {
-            Plugin plugin = Bukkit.getPluginManager().getPlugin("ArgutusCompanies");
-            if (plugin == null) {
-                logger.info("ArgutusCompanies not present - Tournaments private (company-run) prisons are OFF.");
+            manager = plugin.getClass().getMethod("manager").invoke(plugin);
+            if (manager == null) {
+                resolved = false; // enabled but manager seam still null: transient, retry next call
+                logger.info("ArgutusCompanies enabled but manager() still null - hook will retry.");
                 return false;
             }
-            manager = plugin.getClass().getMethod("manager").invoke(plugin);
             Class<?> mgr = manager.getClass();
             companiesM = mgr.getMethod("companies");
             byIdM = mgr.getMethod("byId", UUID.class);
@@ -69,7 +80,7 @@ public final class CompaniesHook {
             logger.info("ArgutusCompanies hooked - Tournaments corrections-industry contracts live.");
             return true;
         } catch (ReflectiveOperationException | RuntimeException e) {
-            logger.warning("ArgutusCompanies hook failed (" + e.getMessage() + ") - private prisons OFF.");
+            logger.warning("ArgutusCompanies present and ENABLED but its API could not be resolved — GENUINE signature failure, cached for this session (" + e.getMessage() + ") - private prisons OFF.");
             ok = false;
             return false;
         }

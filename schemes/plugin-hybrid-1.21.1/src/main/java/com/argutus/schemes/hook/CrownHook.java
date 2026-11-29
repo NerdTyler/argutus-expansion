@@ -30,9 +30,14 @@ import java.util.logging.Logger;
  * Crown seam pass can wire the real calls without a Schemes
  * rebuild. Nothing here ever writes a legitimacy VALUE.
  */
-public final class CrownHook {
+public final class CrownHook implements RetryableHook {
     private final Logger logger;
-    private boolean resolved, ok;
+    // 1.0.1 (HIGH-1): transients never latch; only a genuine post-enable
+    // reflective signature failure hard-caches (see HookLatch). The old
+    // code was also a verified NULL-SEAM: manager() returning null
+    // mid-enable NPE'd into the catch and latched "absent" forever.
+    private final HookLatch latch = new HookLatch();
+    private boolean absentWarned, notReadyWarned, managerNullWarned;
     private Object plugin;
     private Object manager;
     private Method legitimacyMethod, managerMethod;
@@ -40,48 +45,97 @@ public final class CrownHook {
 
     public CrownHook(Logger logger) { this.logger = logger; }
 
+    private boolean hardFail(String what, Exception e) {
+        latch.hardFail();
+        logger.warning("ArgutusCrown hook HARD-FAILED (" + what + ": " + (e == null ? "no seam exposed" : e.getMessage())
+                + ") - genuine reflective signature failure against the ENABLED plugin; cached, will NOT retry"
+                + " (transient absences are never cached). Seam-bridge ledgers only.");
+        return false;
+    }
+
     private boolean resolve() {
-        if (resolved) return ok;
-        resolved = true;
-        try {
-            Plugin p = Bukkit.getPluginManager().getPlugin("ArgutusCrown");
-            if (p == null) {
-                logger.info("ArgutusCrown not present - Schemes files claim/legitimacy acts into its own ledgers (seam bridge).");
-                return false;
+        if (latch.isConnected()) return true;
+        if (latch.isHardFailed()) return false;
+        Plugin p = Bukkit.getPluginManager().getPlugin("ArgutusCrown");
+        if (p == null) {
+            latch.noteTransient();
+            if (!absentWarned) {
+                absentWarned = true;
+                logger.info("ArgutusCrown not present (yet) - Schemes files claim/legitimacy acts into its own ledgers (seam bridge); will retry on next use.");
             }
-            plugin = p;
-            try { legitimacyMethod = plugin.getClass().getMethod("legitimacyOf", UUID.class); } catch (NoSuchMethodException ignored) {}
-            try {
-                managerMethod = plugin.getClass().getMethod("manager");
-                manager = managerMethod.invoke(plugin);
-                Class<?> mgr = manager.getClass();
-                createClaimMethod = find(mgr, "createFabricatedClaim", "mintFabricatedClaim", "addFabricatedClaim");
-                fileEventMethod = find(mgr, "fileLegitimacyEvent", "addLegitimacyEvent", "recordLegitimacyEvent");
-                destroyClaimMethod = find(mgr, "destroyClaim", "removeClaim", "voidClaim");
-                grantCbMethod = find(mgr, "grantCasusBelli", "addCasusBelli", "recordCasusBelli");
-                try { fabricationsMethod = mgr.getMethod("fabrications"); } catch (NoSuchMethodException ignored) {}
-                if (fabricationsMethod == null) {
-                    try {
-                        var f = mgr.getField("data");
-                        Object data = f.get(manager);
-                        fabricationsMethod = data.getClass().getMethod("fabrications");
-                        // data.fabrications is a field-shaped store in Crown 1.x; handled in crownProjectActive via field read below.
-                    } catch (ReflectiveOperationException ignored) { fabricationsMethod = null; }
-                }
-            } catch (NoSuchMethodException ignored) { manager = null; }
-            ok = legitimacyMethod != null || manager != null;
-            logger.info("ArgutusCrown hooked - legitimacyOf=" + (legitimacyMethod != null)
-                    + ", claimMintSeam=" + (createClaimMethod != null)
-                    + ", legitimacyEventSeam=" + (fileEventMethod != null)
-                    + ", destroyClaimSeam=" + (destroyClaimMethod != null)
-                    + ", casusBelliSeam=" + (grantCbMethod != null) + ".");
-            return ok;
-        } catch (ReflectiveOperationException | RuntimeException e) {
-            logger.warning("ArgutusCrown hook failed (" + e.getMessage() + ") - seam-bridge ledgers only.");
-            ok = false;
             return false;
         }
+        if (!p.isEnabled()) {
+            latch.noteTransient();
+            if (!notReadyWarned) {
+                notReadyWarned = true;
+                logger.info("ArgutusCrown present but not enabled yet - crown hook will retry.");
+            }
+            return false;
+        }
+        // Target is ENABLED. Individual write seams stay tolerant (absent
+        // seam = seam-bridge ledger, by design); the transients are a
+        // manager() that throws or returns null mid-enable.
+        plugin = p;
+        try { legitimacyMethod = plugin.getClass().getMethod("legitimacyOf", UUID.class); } catch (NoSuchMethodException ignored) { legitimacyMethod = null; }
+        try {
+            managerMethod = plugin.getClass().getMethod("manager");
+        } catch (NoSuchMethodException ignored) { managerMethod = null; }
+        if (managerMethod != null) {
+            Object mgrObj;
+            try {
+                mgrObj = managerMethod.invoke(plugin);
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                latch.noteTransient();
+                if (!managerNullWarned) {
+                    managerNullWarned = true;
+                    logger.info("ArgutusCrown manager() not ready yet (" + e.getMessage() + ") - crown hook will retry.");
+                }
+                return false;
+            }
+            if (mgrObj == null) {
+                // THE 1.0.0 NULL-SEAM: this used to NPE into a permanent latch.
+                latch.noteTransient();
+                if (!managerNullWarned) {
+                    managerNullWarned = true;
+                    logger.info("ArgutusCrown manager() still null (mid-enable) - crown hook will retry.");
+                }
+                return false;
+            }
+            manager = mgrObj;
+            Class<?> mgr = manager.getClass();
+            createClaimMethod = find(mgr, "createFabricatedClaim", "mintFabricatedClaim", "addFabricatedClaim");
+            fileEventMethod = find(mgr, "fileLegitimacyEvent", "addLegitimacyEvent", "recordLegitimacyEvent");
+            destroyClaimMethod = find(mgr, "destroyClaim", "removeClaim", "voidClaim");
+            grantCbMethod = find(mgr, "grantCasusBelli", "addCasusBelli", "recordCasusBelli");
+            try { fabricationsMethod = mgr.getMethod("fabrications"); } catch (NoSuchMethodException ignored) {}
+            if (fabricationsMethod == null) {
+                try {
+                    var f = mgr.getField("data");
+                    Object data = f.get(manager);
+                    fabricationsMethod = data.getClass().getMethod("fabrications");
+                    // data.fabrications is a field-shaped store in Crown 1.x; handled in crownProjectActive via field read below.
+                } catch (ReflectiveOperationException ignored) { fabricationsMethod = null; }
+            }
+        }
+        if (legitimacyMethod == null && manager == null) {
+            // Enabled plugin exposing NEITHER the read API nor a manager:
+            // a genuine signature mismatch, not an enable race.
+            return hardFail("enabled ArgutusCrown exposes neither legitimacyOf nor manager()", null);
+        }
+        latch.connect();
+        logger.info("ArgutusCrown hooked - legitimacyOf=" + (legitimacyMethod != null)
+                + ", claimMintSeam=" + (createClaimMethod != null)
+                + ", legitimacyEventSeam=" + (fileEventMethod != null)
+                + ", destroyClaimSeam=" + (destroyClaimMethod != null)
+                + ", casusBelliSeam=" + (grantCbMethod != null) + ".");
+        return true;
     }
+
+    @Override public String hookName() { return "ArgutusCrown"; }
+    @Override public boolean attemptConnect() { return available(); }
+    @Override public boolean isConnected() { return latch.isConnected(); }
+    @Override public boolean isHardFailed() { return latch.isHardFailed(); }
 
     private static Method find(Class<?> cls, String... names) {
         for (String n : names) for (Method m : cls.getMethods()) if (m.getName().equals(n)) return m;

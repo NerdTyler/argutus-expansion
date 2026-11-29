@@ -807,3 +807,21 @@ runner personally. Scope stated precisely in §B7: this
 reopens the v1.1 freight-only remainder FOR RUNNERS ONLY —
 player passage as transport remains freight-only. §B7
 carries the design.
+
+---
+
+## Changelog — 1.0.2 (2026-11-28, audit-fix sweep)
+
+Audit `~/workspace/argutus-audit-2026-11-28.md` findings fixed in
+1.0.2 / 1.0.2-hybrid1 (both variants, sources in sync): HIGH-5
+(acceptOffer persists ACCEPTED before the transfer commits;
+reloaded ACCEPTED offers never pay twice; failed transfer reverts
+to PENDING), MED-7 (daily cycle saves immediately after the upkeep
+withdrawal, watermark stamped only after the body succeeds, body
+exception-safe), MED-8 (atomic temp+rename saves in BlockadeStore),
+MED-10 (runner premium checks the Vault deposit result; failure =
+zeroed, treasury refunded, logged unpaid), HIGH-1 (all hooks on the
+NPCs 1.4.2 RetryableHook pattern — transients never latch, only
+genuine post-enable reflective failures hard-cache with a
+distinguishing log line). No locked design numbers changed.
+45/45 tests per variant. Staged only — NOT deployed.

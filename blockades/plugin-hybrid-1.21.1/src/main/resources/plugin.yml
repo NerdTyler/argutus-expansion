@@ -1,5 +1,5 @@
 name: ArgutusBlockades
-version: 1.0.1-hybrid1
+version: 1.0.2-hybrid1
 main: com.argutus.blockades.ArgutusBlockades
 api-version: '1.21'
 author: Gord (for Argutus Gaming)

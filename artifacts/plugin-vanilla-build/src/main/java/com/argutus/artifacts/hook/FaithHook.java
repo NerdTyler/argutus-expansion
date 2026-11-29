@@ -20,9 +20,10 @@ import java.util.logging.Logger;
  * preservation. Without Faith: no RELIC mints and no rite (A15)
  * — regalia and masterworks are unaffected.
  */
-public final class FaithHook {
+public final class FaithHook implements RetryableHook {
     private final Logger logger;
     private boolean resolved, ok;
+    private boolean absentWarned, notReadyWarned, managerNullWarned;
     private Object plugin;
     private Object manager;
     private Method stateFaithMethod, religionNameMethod, templesMethod;
@@ -31,33 +32,64 @@ public final class FaithHook {
 
     private boolean resolve() {
         if (resolved) return ok;
+        Plugin p = Bukkit.getPluginManager().getPlugin("ArgutusFaith");
+        if (p == null) {
+            if (!absentWarned) { absentWarned = true;
+                logger.info("ArgutusFaith not present (yet) - no relic mints, no rite of preservation (A15); will retry."); }
+            return false;
+        }
+        if (!p.isEnabled()) {
+            if (!notReadyWarned) { notReadyWarned = true;
+                logger.info("ArgutusFaith present but not enabled yet - faith hook will retry."); }
+            return false;
+        }
+        // Manager-null seam: Faith's manager carries the temple registry; a null
+        // manager on an enabled plugin means it has not finished enabling - transient.
+        Object mgrProbe = null;
+        boolean managerSeam = false;
+        try {
+            java.lang.reflect.Method mm = p.getClass().getMethod("manager");
+            managerSeam = true;
+            mgrProbe = mm.invoke(p);
+        } catch (NoSuchMethodException ignored) {
+            // No manager() seam - temples stay unbound, tolerated below.
+        } catch (ReflectiveOperationException e) {
+            if (!managerNullWarned) { managerNullWarned = true;
+                logger.info("ArgutusFaith manager() not ready yet - faith hook will retry, NOT cached."); }
+            return false;
+        }
+        if (managerSeam && mgrProbe == null) {
+            if (!managerNullWarned) { managerNullWarned = true;
+                logger.info("ArgutusFaith manager() is null (not finished enabling) - faith hook will retry, NOT cached."); }
+            return false;
+        }
         resolved = true;
         try {
-            Plugin p = Bukkit.getPluginManager().getPlugin("ArgutusFaith");
-            if (p == null) {
-                logger.info("ArgutusFaith not present - no relic mints, no rite of preservation (A15).");
-                return false;
-            }
             plugin = p;
             try { stateFaithMethod = p.getClass().getMethod("stateFaithOf", java.util.UUID.class); }
             catch (NoSuchMethodException e) { stateFaithMethod = null; }
             try { religionNameMethod = p.getClass().getMethod("religionName", String.class); }
             catch (NoSuchMethodException e) { religionNameMethod = null; }
+            manager = mgrProbe;
             try {
-                manager = p.getClass().getMethod("manager").invoke(p);
-                templesMethod = manager.getClass().getMethod("temples");
+                if (manager != null) templesMethod = manager.getClass().getMethod("temples");
             } catch (ReflectiveOperationException e) { templesMethod = null; }
             ok = true;
             logger.info("ArgutusFaith hooked - canonization relics and cathedral rites live.");
             return true;
         } catch (RuntimeException e) {
-            logger.warning("ArgutusFaith hook failed (" + e.getMessage() + ") - relics off.");
+            logger.warning("ArgutusFaith hook HARD-CACHED (genuine post-enable failure; will not retry) (" + e.getMessage() + ") - relics off.");
             ok = false;
             return false;
         }
     }
 
     public boolean available() { return resolve(); }
+
+    @Override public String hookName() { return "ArgutusFaith"; }
+    @Override public boolean attemptConnect() { return available(); }
+    @Override public boolean isConnected() { return resolved && ok; }
+    @Override public boolean isHardFailed() { return resolved && !ok; }
 
     /** The faction's state faith id ("" when none / Faith absent) — the A9.3 venue faith for regalia. */
     public String stateFaithOf(java.util.UUID factionId) {

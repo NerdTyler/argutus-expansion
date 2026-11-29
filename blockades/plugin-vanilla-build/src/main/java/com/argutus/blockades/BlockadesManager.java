@@ -378,6 +378,9 @@ public final class BlockadesManager {
         if (!o.toBlockader.equals(actor.id())) return new CommitResult(false, "That offer is not addressed to your faction.", null);
         if (issuerPlayer != null && !actor.hasCommandRank(issuerPlayer))
             return new CommitResult(false, "Only your leader or a command-rank officer may accept a buy-off (B10).", null);
+        // HIGH-5 idempotency FIRST: a reloaded already-accepted offer never pays twice.
+        if (com.argutus.blockades.logic.HookLatch.alreadyAccepted(BlockadeMath.OfferState.valueOf(o.status)))
+            return new CommitResult(true, "That buy-off was already accepted - the indemnity is not paid twice.", data.byId(o.blockadeId));
         BlockadeMath.OfferState st = BlockadeMath.offerStateOnDay(
                 BlockadeMath.OfferState.valueOf(o.status), today(), o.expiresDay);
         o.status = st.name();
@@ -387,13 +390,22 @@ public final class BlockadesManager {
         }
         BlockadeRecord r = data.byId(o.blockadeId);
         if (r == null || !r.open()) return new CommitResult(false, "The blockade that offer names is already gone.", null);
-        if (!factions.transfer(o.fromFaction, o.toBlockader, o.amount))
-            return new CommitResult(false, "The offerer's treasury can no longer cover the indemnity - nothing moved.", null);
+        // HIGH-5: persist the accepted state BEFORE the transfer commits, so a crash
+        // in between reloads ACCEPTED (never PENDING) and cannot pay a second time.
+        String priorState = r.state, priorReason = r.closedReason; long priorClosedDay = r.closedDay;
         o.status = "ACCEPTED";
         closeRecord(r, "buyoff");
         data.immunity.put(BlockadeData.immunityKey(o.toBlockader, o.fromFaction, r.warId),
                 today() + cfgI("blockade.buyoff-immunity-days", 7));
         save();
+        if (!factions.transfer(o.fromFaction, o.toBlockader, o.amount)) {
+            // Fail-safe revert (existing pattern): transfer failed, so restore pending/open and persist.
+            o.status = "PENDING";
+            r.state = priorState; r.closedReason = priorReason; r.closedDay = priorClosedDay;
+            data.immunity.remove(BlockadeData.immunityKey(o.toBlockader, o.fromFaction, r.warId));
+            save();
+            return new CommitResult(false, "The offerer's treasury can no longer cover the indemnity - nothing moved.", null);
+        }
         gazette("BLOCKADE BOUGHT OFF: " + nameOf(o.fromFaction) + " pays " + String.format(Locale.US, "%.0f", o.amount)
                 + " and " + nameOf(o.toBlockader) + " lifts the blockade of " + r.targetPortName + " (accepted freely - R68).");
         return new CommitResult(true, "Buy-off accepted: " + String.format(Locale.US, "%.0f", o.amount)
@@ -467,9 +479,18 @@ public final class BlockadesManager {
             if (playerRun && runnerPlayer != null) {
                 // Paid by the port's buyers: draw from the port owner's treasury when it can cover it.
                 boolean funded = factions.withdraw(strongest.targetFaction, payout);
-                if (funded) vault.deposit(runnerPlayer, payout);
-                else rec.premiumPaid = 0;
-                msg = funded
+                // MED-10: check the Vault deposit result - never let the ledger claim an unlanded payment.
+                boolean deposited = funded && vault.deposit(runnerPlayer, payout);
+                if (funded && !deposited) {
+                    // Zeroed and logged unpaid discipline: refund the treasury draw; if that fails, log loudly.
+                    if (!factions.deposit(strongest.targetFaction, payout))
+                        plugin.getLogger().warning("Blockades runner premium: Vault deposit failed AND treasury refund failed for "
+                                + runnerName + " (" + String.format(Locale.US, "%.0f", payout) + ") - logged unpaid.");
+                    else plugin.getLogger().warning("Blockades runner premium: Vault deposit failed for " + runnerName
+                            + " - premium zeroed and logged unpaid, treasury refunded.");
+                }
+                if (!com.argutus.blockades.logic.HookLatch.premiumClaimable(funded, deposited)) rec.premiumPaid = 0;
+                msg = com.argutus.blockades.logic.HookLatch.premiumClaimable(funded, deposited)
                         ? "THROUGH: your cargo sells at the scarcity premium - " + String.format(Locale.US, "%.0f", payout) + " paid to you personally."
                         : "THROUGH - but the port's buyers cannot cover the premium today; the cargo is logged as delivered unpaid.";
             } else {
@@ -570,8 +591,13 @@ public final class BlockadesManager {
                 var nowZ = java.time.ZonedDateTime.now(zone);
                 String todayStr = LocalDate.now(zone).toString();
                 if (!todayStr.equals(data.lastDailyDate) && !nowZ.toLocalTime().isBefore(reset)) {
-                    data.lastDailyDate = todayStr;
-                    runDailyCycle();
+                    // MED-7: stamp the watermark ONLY after the cycle body succeeds.
+                    if (runDailyCycle()) {
+                        data.lastDailyDate = todayStr;
+                        save();
+                    } else {
+                        plugin.getLogger().warning("Blockades daily cycle failed - watermark NOT stamped; it will retry.");
+                    }
                 }
             } catch (Exception e) {
                 plugin.getLogger().warning("Blockades daily check failed: " + e.getMessage());
@@ -579,16 +605,27 @@ public final class BlockadesManager {
         }, 1200L, 1200L);
     }
 
-    public void runDailyCycle() {
+    /** @return true only when the whole body succeeded (MED-7: callers stamp the watermark only then). */
+    public boolean runDailyCycle() {
         long day = today();
-        dailyWarDeathCleanup();
-        dailyTransit(day);
-        dailyUpkeepAndDecay(day);
-        dailyOfferExpiry(day);
-        dailyGrievance(day);
-        for (BlockadeRecord r : data.blockades) if (r.open()) r.lastEffectiveness = effectivenessOf(r);
-        save();
+        try {
+            dailyWarDeathCleanup();
+            dailyTransit(day);
+            dailyUpkeepAndDecay(day);
+            // MED-7 inverse hazard: upkeep was withdrawn from Factions treasuries inside
+            // the step above - persist progress IMMEDIATELY so a crash cannot re-run the
+            // cycle and charge upkeep twice.
+            save();
+            dailyOfferExpiry(day);
+            dailyGrievance(day);
+            for (BlockadeRecord r : data.blockades) if (r.open()) r.lastEffectiveness = effectivenessOf(r);
+            save();
+        } catch (Exception e) {
+            plugin.getLogger().warning("Blockades daily cycle failed mid-body: " + e.getMessage());
+            return false;
+        }
         plugin.getLogger().info("ArgutusBlockades daily cycle complete (day " + day + "). " + statusLine());
+        return true;
     }
 
     /** B8.2 + R67: records die WITH their war - and ONLY with their war. There is no lapse ending. */

@@ -31,11 +31,9 @@ import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -71,14 +69,15 @@ public final class LettersManager {
     private LettersData data;
     private NamespacedKey letterKey;
 
-    // Transient (never persisted): route legs + intercept resolution per in-transit letter,
-    // hostile-act log per war pair (§L7.4 — LetterMath judges, Factions' war record is the
-    // cited source at runtime; acts reported through the public API land here), and the
-    // set of delivered books already claimed from an inbox.
-    private final Map<String, List<LetterMath.Leg>> routes = new HashMap<>();
-    private final Set<String> interceptResolved = new HashSet<>();
+    // Transient (never persisted): hostile-act log per war pair (§L7.4 —
+    // LetterMath judges, Factions' war record is the cited source at
+    // runtime; acts reported through the public API land here).
+    // MED-9 (audit 2026-11-28): route legs, intercept resolution and
+    // claimed-book state are NO LONGER kept here — they are persisted
+    // in LettersData (data.routes / data.interceptResolved /
+    // data.bookClaimed) so a restart can neither re-roll an intercept
+    // nor issue a second copy of a claimed book.
     private final Map<String, List<LetterMath.HostileAct>> actLog = new HashMap<>();
-    private final Set<String> bookClaimed = new HashSet<>();
 
     public LettersManager(JavaPlugin plugin, FactionsHook factions, CrownHook crown, FaithHook faith,
                           NpcsHook npcs, CoreHook core, VaultHook vault) {
@@ -293,7 +292,7 @@ public final class LettersManager {
         if (rec.decoy && rec.tier >= 2) return "A decoy can never carry a Tier 2 effect (§L8.4).";
         long now = System.currentTimeMillis();
         List<LetterMath.Leg> legs = routeFor(rec, sender);
-        routes.put(rec.id, legs);
+        data.putRouteLegs(rec.id, legs);
         double rate = cfg("courier-blocks-per-day", 1200);
         if (channel == LetterMath.Channel.PLAYER_CARRIER) rate *= cfg("player-carrier-estimate-factor", 2.0);
         long ticks = LetterMath.travelTicks(legs, rate, multipliers());
@@ -355,7 +354,7 @@ public final class LettersManager {
         Block b = loc.getBlock();
         if (b.getState() instanceof Container c) {
             c.getInventory().addItem(makeBook(rec));
-            bookClaimed.add(rec.id);
+            data.bookClaimed.add(rec.id);
             return true;
         }
         return false;
@@ -618,7 +617,8 @@ public final class LettersManager {
 
     private void resolveIntercept(LetterRec rec) {
         if ("DIPLOMATIC_POUCH".equals(rec.channel)) return; // §L8.2: the pouch cannot be targeted at all
-        List<LetterMath.Leg> legs = routes.getOrDefault(rec.id, List.of(new LetterMath.Leg(rec.distanceBlocks, LetterMath.Mode.OPEN)));
+        List<LetterMath.Leg> legs = data.routeLegs(rec.id);
+        if (legs.isEmpty()) legs = List.of(new LetterMath.Leg(rec.distanceBlocks, LetterMath.Mode.OPEN));
         double danger = 0;
         for (LetterMath.Leg leg : legs) danger = Math.max(danger, LetterMath.modeDanger(leg.mode()));
         boolean sealed = "INTACT".equals(rec.sealState);
@@ -664,7 +664,7 @@ public final class LettersManager {
             if ("IN_TRANSIT".equals(rec.state) || "INTERCEPTED_READ".equals(rec.state)) {
                 if (!"PLAYER_CARRIER".equals(rec.channel)) {
                     long mid = rec.dispatchMillis + (rec.expectedMillis - rec.dispatchMillis) / 2;
-                    if (now >= mid && interceptResolved.add(rec.id)) { resolveIntercept(rec); dirty = true; }
+                    if (now >= mid && data.interceptResolved.add(rec.id)) { resolveIntercept(rec); dirty = true; }
                     if (("IN_TRANSIT".equals(rec.state) || "INTERCEPTED_READ".equals(rec.state)) && now >= rec.expectedMillis) {
                         if (deliver(rec, false)) dirty = true;
                     }
@@ -778,9 +778,10 @@ public final class LettersManager {
 
     /** Delivered, unclaimed books wait in the inbox (§L6.4 fallback when no chest is designated). */
     public boolean claimBook(Player p, LetterRec rec) {
-        if (!"DELIVERED".equals(rec.state) || bookClaimed.contains(rec.id)) return false;
+        if (!"DELIVERED".equals(rec.state) || data.bookClaimed.contains(rec.id)) return false;
         p.getInventory().addItem(makeBook(rec));
-        bookClaimed.add(rec.id);
+        data.bookClaimed.add(rec.id);
+        save(); // MED-9: the claim is durable before the copy can be lost/duplicated across a restart
         return true;
     }
 }

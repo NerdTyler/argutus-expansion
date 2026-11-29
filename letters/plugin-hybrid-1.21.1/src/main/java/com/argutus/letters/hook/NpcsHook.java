@@ -24,11 +24,20 @@ import java.util.logging.Logger;
  * the accessors on their safe defaults (no mandate known -> drafting
  * rules unchanged; player-led unknown -> treated as player, the
  * handicap's protective side).
+ *
+ * Audit 2026-11-28 HIGH-1: resolution follows the NPCs 1.4.2
+ * RetryableHook pattern — TRANSIENT outcomes (NPCs absent / not yet
+ * enabled) are NEVER cached; the tolerant accessors stay optional
+ * (their absence is a safe default, not a failure), so an ENABLED
+ * NPCs connects. Only a genuine probing failure against an ENABLED
+ * NPCs hard-caches, with a distinguishing "HARD FAILURE (cached)"
+ * log line.
  */
-public final class NpcsHook {
+public final class NpcsHook implements RetryableHook {
 
     private final Logger logger;
     private boolean resolved, ok;
+    private boolean absentWarned, notReadyWarned;
     private Object npcsPlugin;
     private Method mandateMethod, playerFactionMethod;
 
@@ -36,13 +45,23 @@ public final class NpcsHook {
 
     private boolean resolve() {
         if (resolved) return ok;
+        Plugin p = Bukkit.getPluginManager().getPlugin("ArgutusNpcs");
+        if (p == null) {
+            if (!absentWarned) {
+                absentWarned = true;
+                logger.info("ArgutusNPCs not present (yet) - no citizen couriers for now; player-carried and contract-board paths remain (L5.3). The hook will retry.");
+            }
+            return false;
+        }
+        if (!p.isEnabled()) {
+            if (!notReadyWarned) {
+                notReadyWarned = true;
+                logger.info("ArgutusNPCs present but not enabled yet - NPCs hook will retry.");
+            }
+            return false;
+        }
         resolved = true;
         try {
-            Plugin p = Bukkit.getPluginManager().getPlugin("ArgutusNpcs");
-            if (p == null) {
-                logger.info("ArgutusNPCs not present - no citizen couriers; player-carried and contract-board paths remain (L5.3).");
-                return false;
-            }
             npcsPlugin = p;
             mandateMethod = find(p.getClass(), "directorMandateOf", UUID.class);
             if (mandateMethod == null) mandateMethod = find(p.getClass(), "mandateOf", UUID.class);
@@ -53,7 +72,8 @@ public final class NpcsHook {
                     + (mandateMethod != null) + ".");
             return true;
         } catch (RuntimeException e) {
-            logger.warning("ArgutusNPCs hook failed (" + e.getMessage() + ") - citizen couriers unavailable.");
+            logger.warning("ArgutusNPCs hook HARD FAILURE (cached): probing enabled ArgutusNPCs failed ("
+                    + e.getMessage() + ") - citizen couriers unavailable for this session.");
             ok = false;
             return false;
         }
@@ -64,6 +84,11 @@ public final class NpcsHook {
     }
 
     public boolean available() { return resolve(); }
+
+    @Override public String hookName() { return "ArgutusNPCs"; }
+    @Override public boolean attemptConnect() { return available(); }
+    @Override public boolean isConnected() { return resolved && ok; }
+    @Override public boolean isHardFailed() { return resolved && !ok; }
 
     /** The faction's Director mandate id (ADVISOR/STEWARD/VICEROY/NONE...), or "" when unknown. */
     public String directorMandateOf(UUID factionId) {

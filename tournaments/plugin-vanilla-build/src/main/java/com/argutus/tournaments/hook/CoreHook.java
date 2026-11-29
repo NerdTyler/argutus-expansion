@@ -18,6 +18,7 @@ public final class CoreHook {
 
     private final Logger logger;
     private boolean resolved, ok;
+    private boolean absentWarned, notReadyWarned;
     private Object corePlugin;
     private Method annalsMethod;
 
@@ -25,20 +26,25 @@ public final class CoreHook {
 
     private boolean resolve() {
         if (resolved) return ok;
+        // 1.0.2 hook discipline (audit HIGH-1, the ArgutusNPCs 1.4.2 pattern): TRANSIENT outcomes (target plugin absent, present but not yet enabled, manager still null, Vault present but no economy provider registered yet) are NEVER latched — the next call retries. Only a GENUINE reflective signature failure against an ENABLED target hard-caches, with a log line saying so.
+        Plugin p = Bukkit.getPluginManager().getPlugin("ArgutusCore");
+        if (p == null) {
+            if (!absentWarned) { absentWarned = true; logger.info("ArgutusCore not present (yet) - Tournaments writes its chronicle to the log only; hook retries on next use."); }
+            return false;
+        }
+        if (!p.isEnabled()) {
+            if (!notReadyWarned) { notReadyWarned = true; logger.info("ArgutusCore present but not enabled yet - Annals hook will retry."); }
+            return false;
+        }
         resolved = true;
         try {
-            Plugin p = Bukkit.getPluginManager().getPlugin("ArgutusCore");
-            if (p == null) {
-                logger.info("ArgutusCore not present - Tournaments writes its chronicle to the log only.");
-                return false;
-            }
             annalsMethod = p.getClass().getMethod("annals", String.class, String.class);
             corePlugin = p;
             ok = true;
             logger.info("ArgutusCore hooked - Tournaments events flow into the Annals.");
             return true;
         } catch (ReflectiveOperationException | RuntimeException e) {
-            logger.warning("ArgutusCore Annals hook failed (" + e.getMessage() + ") - log-only chronicle.");
+            logger.warning("ArgutusCore present and ENABLED but its Annals API could not be resolved — GENUINE signature failure, cached for this session (" + e.getMessage() + ") - log-only chronicle.");
             ok = false;
             return false;
         }

@@ -38,6 +38,10 @@ public final class BlockadeStore {
         YamlConfiguration y = new YamlConfiguration();
         for (Map.Entry<String, Object> e : d.toMap().entrySet()) y.set(e.getKey(), e.getValue());
         file.getParentFile().mkdirs();
-        y.save(file);
+        // MED-8: write to a temp file in the same directory, then atomic rename over the live file.
+        java.nio.file.Path target = file.toPath();
+        java.nio.file.Path temp = AtomicFiles.tempFor(target);
+        y.save(temp.toFile());
+        AtomicFiles.moveAtomically(temp, target);
     }
 }

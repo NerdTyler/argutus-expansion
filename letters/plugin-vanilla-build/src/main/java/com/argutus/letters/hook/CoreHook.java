@@ -13,11 +13,18 @@ import java.util.logging.Logger;
  * without warning" / the ambush second entry of a voided letter
  * declaration). The chronicle is append-only; no later act rewrites an
  * entry. Without Core, entries go to the server log only.
+ *
+ * Audit 2026-11-28 HIGH-1: resolution follows the NPCs 1.4.2
+ * RetryableHook pattern — TRANSIENT outcomes (Core absent / not yet
+ * enabled) are NEVER cached; only a genuine reflective signature
+ * failure against an ENABLED Core hard-caches, with a distinguishing
+ * "HARD FAILURE (cached)" log line.
  */
-public final class CoreHook {
+public final class CoreHook implements RetryableHook {
 
     private final Logger logger;
     private boolean resolved, ok;
+    private boolean absentWarned, notReadyWarned;
     private Object corePlugin;
     private Method annalsMethod;
 
@@ -25,26 +32,43 @@ public final class CoreHook {
 
     private boolean resolve() {
         if (resolved) return ok;
+        Plugin p = Bukkit.getPluginManager().getPlugin("ArgutusCore");
+        if (p == null) {
+            if (!absentWarned) {
+                absentWarned = true;
+                logger.info("ArgutusCore not present (yet) - Letters writes its chronicle to the log only for now; the hook will retry.");
+            }
+            return false;
+        }
+        if (!p.isEnabled()) {
+            if (!notReadyWarned) {
+                notReadyWarned = true;
+                logger.info("ArgutusCore present but not enabled yet - Annals hook will retry.");
+            }
+            return false;
+        }
+        // Target is enabled: a reflective failure from here is GENUINE.
         resolved = true;
         try {
-            Plugin p = Bukkit.getPluginManager().getPlugin("ArgutusCore");
-            if (p == null) {
-                logger.info("ArgutusCore not present - Letters writes its chronicle to the log only.");
-                return false;
-            }
             annalsMethod = p.getClass().getMethod("annals", String.class, String.class);
             corePlugin = p;
             ok = true;
             logger.info("ArgutusCore hooked - Letters events flow into the Annals.");
             return true;
         } catch (ReflectiveOperationException | RuntimeException e) {
-            logger.warning("ArgutusCore Annals hook failed (" + e.getMessage() + ") - log-only chronicle.");
+            logger.warning("ArgutusCore Annals hook HARD FAILURE (cached): enabled ArgutusCore has no compatible annals(String,String) method ("
+                    + e.getMessage() + ") - log-only chronicle for this session.");
             ok = false;
             return false;
         }
     }
 
     public boolean available() { return resolve(); }
+
+    @Override public String hookName() { return "ArgutusCore"; }
+    @Override public boolean attemptConnect() { return available(); }
+    @Override public boolean isConnected() { return resolved && ok; }
+    @Override public boolean isHardFailed() { return resolved && !ok; }
 
     public void annals(String type, String text) {
         if (!resolve()) { logger.info("[Annals:" + type + "] " + text); return; }

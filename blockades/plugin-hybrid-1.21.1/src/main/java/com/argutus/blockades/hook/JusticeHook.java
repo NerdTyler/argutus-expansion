@@ -17,7 +17,7 @@ import java.util.logging.Logger;
  * existing machinery (NPCs prisoners / Justice J6) - this hook
  * files the case; it builds no jail.
  */
-public final class JusticeHook {
+public final class JusticeHook implements RetryableHook {
     private final Logger logger;
     private boolean resolved, ok;
     private Object justicePlugin;
@@ -25,28 +25,37 @@ public final class JusticeHook {
 
     public JusticeHook(Logger logger) { this.logger = logger; }
 
+    private boolean warnedAbsent, warnedNotReady;
     private boolean resolve() {
         if (resolved) return ok;
+        Plugin p = Bukkit.getPluginManager().getPlugin("ArgutusJustice");
+        if (p == null) {
+            if (!warnedAbsent) { warnedAbsent = true; logger.info("ArgutusJustice not present (yet) - caught runners are logged locally; hook will retry."); }
+            return false;
+        }
+        if (!p.isEnabled()) {
+            if (!warnedNotReady) { warnedNotReady = true; logger.info("ArgutusJustice present but not enabled yet - hook will retry."); }
+            return false;
+        }
         resolved = true;
         try {
-            Plugin p = Bukkit.getPluginManager().getPlugin("ArgutusJustice");
-            if (p == null) {
-                logger.info("ArgutusJustice not present - caught runners are logged locally; no smuggling case can be filed.");
-                return false;
-            }
             justicePlugin = p;
             recordOffense = p.getClass().getMethod("recordOffense", String.class, String.class, String.class, String.class);
             ok = true;
             logger.info("ArgutusJustice hooked - smuggling cases file through the existing J2 intake.");
             return true;
         } catch (ReflectiveOperationException | RuntimeException e) {
-            logger.warning("ArgutusJustice hook failed (" + e.getMessage() + ") - smuggling cases will be local-log only.");
             ok = false;
+            logger.warning("HARD FAILURE (cached): ArgutusJustice enabled but reflective signature resolution failed (" + e.getMessage() + ") - smuggling cases will be local-log only until restart.");
             return false;
         }
     }
 
     public boolean available() { return resolve(); }
+    @Override public String hookName() { return "ArgutusJustice"; }
+    @Override public boolean attemptConnect() { return available(); }
+    @Override public boolean isConnected() { return resolved && ok; }
+    @Override public boolean isHardFailed() { return resolved && !ok; }
 
     /**
      * File a smuggling offense in the BLOCKADER's court (jurisdiction

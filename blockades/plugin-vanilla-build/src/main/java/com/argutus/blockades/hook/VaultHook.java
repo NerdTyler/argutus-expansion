@@ -17,25 +17,33 @@ import java.util.logging.Logger;
  * balances read 0 and money moves report false — treasury-side flows
  * (FactionsHook) still work.
  */
-public final class VaultHook {
+public final class VaultHook implements RetryableHook {
     private final Logger logger;
     private Economy economy;
-    private boolean tried;
+    private boolean warnedNoProvider;
 
     public VaultHook(Logger logger) { this.logger = logger; }
 
     private Economy economy() {
-        if (tried) return economy;
-        tried = true;
-        if (Bukkit.getPluginManager().getPlugin("Vault") != null) {
-            var rsp = Bukkit.getServicesManager().getRegistration(Economy.class);
-            if (rsp != null) economy = rsp.getProvider();
+        if (economy != null) return economy;
+        // HIGH-1: Vault absent, or Vault present but no economy provider registered
+        // yet, is TRANSIENT and never latches - retry on the next call.
+        var vaultPlugin = Bukkit.getPluginManager().getPlugin("Vault");
+        if (vaultPlugin == null || !vaultPlugin.isEnabled()) return null;
+        var rsp = Bukkit.getServicesManager().getRegistration(Economy.class);
+        if (rsp == null || rsp.getProvider() == null) {
+            if (!warnedNoProvider) { warnedNoProvider = true; logger.info("Vault present but no economy provider registered yet - Blockades player money will retry (not cached)."); }
+            return null;
         }
-        if (economy == null) logger.info("Vault economy not present - Blockades player money (R72 runner premiums) is OFF (treasury money still works).");
+        economy = rsp.getProvider();
         return economy;
     }
 
     public boolean available() { return economy() != null; }
+    @Override public String hookName() { return "Vault"; }
+    @Override public boolean attemptConnect() { return available(); }
+    @Override public boolean isConnected() { return economy != null; }
+    @Override public boolean isHardFailed() { return false; }
 
     public double balance(UUID player) {
         Economy e = economy();

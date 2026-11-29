@@ -34,29 +34,74 @@ import java.util.logging.Logger;
  * method here wraps, delays or gates Factions' existing instant
  * diplomacy — Letters only ever ADDS the letter channel beside it.
  */
-public final class FactionsHook {
+public final class FactionsHook implements RetryableHook {
 
     public record FactionInfo(UUID id, String name, UUID leader, int memberCount,
                               String homeWorld, double homeX, double homeZ) {}
 
     private final Logger logger;
     private boolean resolved, ok;
+    private boolean absentWarned, notReadyWarned;
     private Object plugin, manager;
     private Method factionOfMethod, byIdMethod, allFactionsMethod;
 
     public FactionsHook(Logger logger) { this.logger = logger; }
 
+    /**
+     * Audit 2026-11-28 HIGH-1: NPCs 1.4.2 RetryableHook semantics —
+     * TRANSIENT outcomes (Factions absent / not yet enabled /
+     * manager() still null) are NEVER cached; only a genuine
+     * reflective signature failure against an ENABLED Factions with
+     * a live manager hard-caches, with a distinguishing
+     * "HARD FAILURE (cached)" log line. (byId/factions stay tolerant
+     * optional reads, as before.)
+     */
     private boolean resolve() {
         if (resolved) return ok;
-        resolved = true;
+        Plugin p = Bukkit.getPluginManager().getPlugin("ArgutusFactions");
+        if (p == null) {
+            if (!absentWarned) {
+                absentWarned = true;
+                logger.info("ArgutusFactions not present (yet) - faction instruments are unavailable for now; the hook will retry. Tier 0 player mail still runs.");
+            }
+            return false;
+        }
+        if (!p.isEnabled()) {
+            if (!notReadyWarned) {
+                notReadyWarned = true;
+                logger.info("ArgutusFactions present but not enabled yet - Factions hook will retry.");
+            }
+            return false;
+        }
+        Object mgr;
         try {
-            Plugin p = Bukkit.getPluginManager().getPlugin("ArgutusFactions");
-            if (p == null) {
-                logger.info("ArgutusFactions not present - faction instruments are unavailable; Tier 0 player mail still runs.");
+            mgr = p.getClass().getMethod("manager").invoke(p);
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            if (e instanceof java.lang.reflect.InvocationTargetException || e instanceof IllegalAccessException) {
+                if (!notReadyWarned) {
+                    notReadyWarned = true;
+                    logger.info("ArgutusFactions manager() not ready yet (" + e.getMessage() + ") - Factions hook will retry.");
+                }
                 return false;
             }
+            resolved = true;
+            logger.warning("ArgutusFactions hook HARD FAILURE (cached): enabled ArgutusFactions has no compatible manager() method ("
+                    + e.getMessage() + ") - faction instruments unavailable for this session.");
+            ok = false;
+            return false;
+        }
+        if (mgr == null) {
+            if (!notReadyWarned) {
+                notReadyWarned = true;
+                logger.info("ArgutusFactions enabled but manager() is still null - Factions hook will retry.");
+            }
+            return false;
+        }
+        // Manager is live: a signature failure from here is GENUINE.
+        resolved = true;
+        try {
             plugin = p;
-            manager = p.getClass().getMethod("manager").invoke(p);
+            manager = mgr;
             factionOfMethod = manager.getClass().getMethod("factionOf", UUID.class);
             byIdMethod = find(manager.getClass(), "byId", UUID.class);
             allFactionsMethod = find(manager.getClass(), "factions");
@@ -64,7 +109,8 @@ public final class FactionsHook {
             logger.info("ArgutusFactions hooked - Tier 1/2 faction instruments available.");
             return true;
         } catch (ReflectiveOperationException | RuntimeException e) {
-            logger.warning("ArgutusFactions hook failed (" + e.getMessage() + ") - faction instruments unavailable.");
+            logger.warning("ArgutusFactions hook HARD FAILURE (cached): enabled ArgutusFactions manager has no compatible factionOf(UUID) method ("
+                    + e.getMessage() + ") - faction instruments unavailable for this session.");
             ok = false;
             return false;
         }
@@ -75,6 +121,11 @@ public final class FactionsHook {
     }
 
     public boolean available() { return resolve(); }
+
+    @Override public String hookName() { return "ArgutusFactions"; }
+    @Override public boolean attemptConnect() { return available(); }
+    @Override public boolean isConnected() { return resolved && ok; }
+    @Override public boolean isHardFailed() { return resolved && !ok; }
 
     private FactionInfo info(Object faction) {
         if (faction == null) return null;

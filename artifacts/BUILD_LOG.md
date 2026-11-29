@@ -87,3 +87,55 @@ No repo exists for this plugin. `argutus-artifacts-paths.bin`
    (artifactPrestigeOf, relicRestsAt, relicFaithAtTemple,
    relicFaithAt, custodyOf, settleInheritance) and does not
    edit sibling code.
+
+---
+
+# ArgutusArtifacts 1.0.1 / 1.0.1-hybrid1 — audit-fix sweep (2026-11-28)
+
+Fixes from the 2026-11-28 codebase audit (`~/workspace/argutus-audit-2026-11-28.md`).
+No locked design number or mechanic changed; money paths untouched
+(verified transfer-clean in the audit); the public API's null-guards
+(the audit's verified-safe exemplar) are unchanged.
+
+- **HIGH-1 (hooks):** all hooks (Companies, Core, Crown, Factions,
+  Faith, Justice, Npcs, Vault) converted to the ArgutusNPCs 1.4.2
+  proven pattern: `RetryableHook` + `HookRetryMath` + `HookRetryDriver`
+  (300 ticks / 40 attempts, late-connect callback). Transients —
+  target absent, present-but-not-enabled, `manager()` null, Vault
+  present with no economy provider yet — NEVER latch; only genuine
+  post-enable reflective signature failures hard-cache, with a
+  distinguishing "HARD-CACHED (genuine post-enable signature failure;
+  will not retry)" log line. Factions/Npcs/Companies null-seams closed
+  the same way. Enable-path `available()` calls (the enable log line)
+  can no longer poison hook state.
+- **HIGH-3:** `ArtifactsManager.catchUp()` sets `catchUpDone` ONLY
+  after the Factions-dependent founding-regalia offers actually ran.
+  If Factions is unavailable it stays false (seeded-artifact work is
+  idempotent) and retries on a later boot/enable or via the retry
+  driver's Factions late-connect callback (`retryCatchUp()`).
+- **MED-7:** the daily cycle stamps `lastDailyDate` only after
+  `reconcile()` succeeds; a failure is logged and the watermark is
+  NOT stamped, so the cycle retries on the next tick.
+- **MED-8:** `ArtifactsStore.save()` writes to `artifacts.yml.tmp`
+  and atomically renames over the live file (fallback to a plain
+  replacing move where ATOMIC_MOVE is unsupported).
+- **MED-14:** `today()` is now the America/Detroit service day at
+  the 04:00 reset (config `timezone` / `daily-reset-time`), via the
+  new pure `logic/DayBoundary` — the same boundary the scheduler
+  uses; fabrication/expiry no longer roll at 19:00–20:00 Detroit.
+  The daily watermark uses the same service date.
+
+## Tests — 41 per variant, all green, both variants (was 31)
+
+New: DayBoundaryTest 4 (MED-14), HookRetryMathTest 5 (HIGH-1),
+ArtifactsStoreAtomicTest 1 (MED-8). All pre-existing suites unchanged
+and green. Vanilla: Paper 26.3 / JDK 25, `1.0.1`. Hybrid: Paper
+1.21.1 / JDK 21, `1.0.1-hybrid1`. Sources identical between variants
+except plugin.yml version (verified by diff).
+
+## Staged (staged-auditsweep/) — NOT deployed
+
+- `ArgutusArtifacts-1.0.1-vanilla.jar`
+  sha256 4dac93e90fa6878432ff67af47a656d28f6acae1bc24336b358e7d555d5b9546
+- `ArgutusArtifacts-1.0.1-hybrid1.jar`
+  sha256 d6522b47725c1cfed199e7dbc35df68612d63ee97cbd74b435d553f4b6004385

@@ -17,7 +17,7 @@ public final class TournamentsStore {
         if (!file.exists()) return new TournamentsData();
         YamlConfiguration y = YamlConfiguration.loadConfiguration(file);
         Map<String, Object> m = new LinkedHashMap<>();
-        for (String key : new String[]{"tournaments", "entrants", "bouts", "stakes"}) m.put(key, y.getMapList(key));
+        for (String key : new String[]{"tournaments", "entrants", "bouts", "stakes", "payouts"}) m.put(key, y.getMapList(key));
         for (String key : new String[]{"bookLedger", "refereeFlags"}) m.put(key, y.getStringList(key));
         var sec = y.getConfigurationSection("pendingPrizes");
         Map<String, Object> prizes = new LinkedHashMap<>();
@@ -28,6 +28,7 @@ public final class TournamentsStore {
         m.put("entrantSeq", y.getInt("entrantSeq", 0));
         m.put("boutSeq", y.getInt("boutSeq", 0));
         m.put("stakeSeq", y.getInt("stakeSeq", 0));
+        m.put("payoutSeq", y.getInt("payoutSeq", 0));
         return TournamentsData.fromMap(m);
     }
 
@@ -35,7 +36,6 @@ public final class TournamentsStore {
         YamlConfiguration y = new YamlConfiguration();
         Map<String, Object> m = d.toMap();
         for (Map.Entry<String, Object> e : m.entrySet()) y.set(e.getKey(), e.getValue());
-        file.getParentFile().mkdirs();
-        y.save(file);
+        AtomicYaml.save(y, file); // temp + atomic rename (1.0.2, audit MED-8)
     }
 }

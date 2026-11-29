@@ -28,6 +28,7 @@ public final class FaithHook {
 
     private final Logger logger;
     private boolean resolved, ok;
+    private boolean absentWarned, notReadyWarned;
     private Object plugin;
     private Method stateFaithOf, majorityFaithOf, religionName, censurePressure;
     private Method managerMethod, managerData;
@@ -38,13 +39,18 @@ public final class FaithHook {
 
     private boolean resolve() {
         if (resolved) return ok;
+        // 1.0.2 hook discipline (audit HIGH-1, the ArgutusNPCs 1.4.2 pattern): TRANSIENT outcomes (target plugin absent, present but not yet enabled, manager still null, Vault present but no economy provider registered yet) are NEVER latched — the next call retries. Only a GENUINE reflective signature failure against an ENABLED target hard-caches, with a log line saying so.
+        Plugin p = Bukkit.getPluginManager().getPlugin("ArgutusFaith");
+        if (p == null) {
+            if (!absentWarned) { absentWarned = true; logger.info("ArgutusFaith not present (yet) - Tournaments heresy/apostasy articles cannot be enabled (no faith data); hook retries on next use."); }
+            return false;
+        }
+        if (!p.isEnabled()) {
+            if (!notReadyWarned) { notReadyWarned = true; logger.info("ArgutusFaith present but not enabled yet - hook will retry."); }
+            return false;
+        }
         resolved = true;
         try {
-            Plugin p = Bukkit.getPluginManager().getPlugin("ArgutusFaith");
-            if (p == null) {
-                logger.info("ArgutusFaith not present - Tournaments heresy/apostasy articles cannot be enabled (no faith data).");
-                return false;
-            }
             plugin = p;
             Class<?> pc = p.getClass();
             stateFaithOf = pc.getMethod("stateFaithOf", UUID.class);
@@ -55,6 +61,7 @@ public final class FaithHook {
             try {
                 managerMethod = pc.getMethod("manager");
                 Object mgr = managerMethod.invoke(p);
+                if (mgr == null) throw new IllegalStateException("manager() still null");
                 managerData = mgr.getClass().getMethod("data");
                 Object data = managerData.invoke(mgr);
                 dataTemples = data.getClass().getField("temples");
@@ -73,7 +80,7 @@ public final class FaithHook {
             logger.info("ArgutusFaith hooked - Tournaments faith interlocks (heresy/apostasy, ecclesiastical courts) live.");
             return true;
         } catch (ReflectiveOperationException | RuntimeException e) {
-            logger.warning("ArgutusFaith hook failed (" + e.getMessage() + ") - faith inputs off.");
+            logger.warning("ArgutusFaith present and ENABLED but its API could not be resolved — GENUINE signature failure, cached for this session (" + e.getMessage() + ") - faith inputs off.");
             ok = false;
             return false;
         }

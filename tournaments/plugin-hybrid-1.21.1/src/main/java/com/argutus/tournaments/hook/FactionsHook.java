@@ -62,6 +62,7 @@ public final class FactionsHook {
 
     private final Logger logger;
     private boolean resolved, ok;
+    private boolean absentWarned, notReadyWarned;
     private Object plugin;
     private Object manager;
     private Method factionOfMethod, byIdMethod, allFactionsMethod, warsMethod, relationMethod, saveMethod;
@@ -83,16 +84,26 @@ public final class FactionsHook {
 
     private boolean resolve() {
         if (resolved) return ok;
+        // 1.0.2 hook discipline (audit HIGH-1, the ArgutusNPCs 1.4.2 pattern): TRANSIENT outcomes (target plugin absent, present but not yet enabled, manager still null, Vault present but no economy provider registered yet) are NEVER latched — the next call retries. Only a GENUINE reflective signature failure against an ENABLED target hard-caches, with a log line saying so.
+        Plugin p = Bukkit.getPluginManager().getPlugin("ArgutusFactions");
+        if (p == null) {
+            if (!absentWarned) { absentWarned = true; logger.warning("ArgutusFactions not present (yet) - ArgutusTournaments faction "
+                    + "systems wait (law needs a lawgiver, SPEC J1); hook retries on next use."); }
+            return false;
+        }
+        if (!p.isEnabled()) {
+            if (!notReadyWarned) { notReadyWarned = true; logger.info("ArgutusFactions present but not enabled yet - hook will retry."); }
+            return false;
+        }
         resolved = true;
         try {
-            Plugin p = Bukkit.getPluginManager().getPlugin("ArgutusFactions");
-            if (p == null) {
-                logger.warning("ArgutusFactions not present - ArgutusTournaments does not enable its faction "
-                        + "systems (law needs a lawgiver, SPEC J1).");
-                return false;
-            }
             plugin = p;
             manager = plugin.getClass().getMethod("manager").invoke(plugin);
+            if (manager == null) {
+                resolved = false; // enabled but manager seam still null: transient, retry next call
+                logger.info("ArgutusFactions enabled but manager() still null - hook will retry.");
+                return false;
+            }
             Class<?> mgr = manager.getClass();
             factionOfMethod = mgr.getMethod("factionOf", UUID.class);
             byIdMethod = mgr.getMethod("byId", UUID.class);
@@ -135,7 +146,7 @@ public final class FactionsHook {
                         ? " (constitution surface resolved)." : " (no constitution surface - government math fallbacks)."));
             return true;
         } catch (ReflectiveOperationException | RuntimeException e) {
-            logger.warning("ArgutusFactions hook failed (" + e.getMessage() + ") - Tournaments faction systems off.");
+            logger.warning("ArgutusFactions present and ENABLED but its API could not be resolved — GENUINE signature failure, cached for this session (" + e.getMessage() + ") - Tournaments faction systems off.");
             ok = false;
             return false;
         }
@@ -333,9 +344,9 @@ public final class FactionsHook {
     private Object constitutionHook() {
         if (!resolve() || constitutionHookMethod == null) return null;
         if (constitutionHookTried) return constitutionHookObj;
-        constitutionHookTried = true;
         try {
             constitutionHookObj = constitutionHookMethod.invoke(plugin);
+            constitutionHookTried = true; // latch only on a successful invoke (1.0.2, HIGH-1); a throw stays retryable
             if (constitutionHookObj != null) {
                 Class<?> hc = constitutionHookObj.getClass();
                 try { hookPrivatePrison = hc.getMethod("privatePrisonAllowed", UUID.class, boolean.class); } catch (NoSuchMethodException ignored) {}

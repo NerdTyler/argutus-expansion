@@ -26,6 +26,7 @@ import java.util.logging.Logger;
 public final class JusticeHook {
     private final Logger logger;
     private boolean resolved, ok;
+    private boolean absentWarned, notReadyWarned;
     private Object plugin;
     private Method managerMethod, recordOffenseMethod;
 
@@ -33,15 +34,26 @@ public final class JusticeHook {
 
     private boolean resolve() {
         if (resolved) return ok;
+        // 1.0.2 hook discipline (audit HIGH-1, the ArgutusNPCs 1.4.2 pattern): TRANSIENT outcomes (target plugin absent, present but not yet enabled, manager still null, Vault present but no economy provider registered yet) are NEVER latched — the next call retries. Only a GENUINE reflective signature failure against an ENABLED target hard-caches, with a log line saying so.
+        Plugin p = Bukkit.getPluginManager().getPlugin("ArgutusJustice");
+        if (p == null) {
+            if (!absentWarned) { absentWarned = true; logger.info("ArgutusJustice not present (yet) - the book's law gate reads CLOSED and truce offenses go unfiled (§T9/§T10); hook retries on next use."); }
+            return false;
+        }
+        if (!p.isEnabled()) {
+            if (!notReadyWarned) { notReadyWarned = true; logger.info("ArgutusJustice present but not enabled yet - hook will retry."); }
+            return false;
+        }
         resolved = true;
         try {
-            Plugin p = Bukkit.getPluginManager().getPlugin("ArgutusJustice");
-            if (p == null) {
-                logger.info("ArgutusJustice not present - the book's law gate reads CLOSED and truce offenses go unfiled (§T9/§T10).");
-                return false;
-            }
             plugin = p;
             managerMethod = p.getClass().getMethod("manager");
+            if (managerMethod.invoke(p) == null) {
+                // Manager seam still null on an enabled plugin: transient — un-latch and retry next call.
+                resolved = false;
+                logger.info("ArgutusJustice enabled but manager() still null - hook will retry.");
+                return false;
+            }
             try { recordOffenseMethod = p.getClass().getMethod("recordOffense",
                     String.class, String.class, String.class, String.class); }
             catch (NoSuchMethodException ignored) { recordOffenseMethod = null; }
@@ -49,7 +61,7 @@ public final class JusticeHook {
             logger.info("ArgutusJustice hooked - GAMBLING law gate + offense filing live.");
             return true;
         } catch (ReflectiveOperationException | RuntimeException e) {
-            logger.warning("ArgutusJustice hook failed (" + e.getMessage() + ") - law gate reads closed.");
+            logger.warning("ArgutusJustice present and ENABLED but its API could not be resolved — GENUINE signature failure, cached for this session (" + e.getMessage() + ") - law gate reads closed.");
             ok = false;
             return false;
         }

@@ -3,6 +3,7 @@ package com.argutus.artifacts;
 import com.argutus.artifacts.command.ArtifactCommand;
 import com.argutus.artifacts.gui.ArtifactHub;
 import com.argutus.artifacts.hook.CompaniesHook;
+import com.argutus.artifacts.hook.HookRetryDriver;
 import com.argutus.artifacts.hook.CoreHook;
 import com.argutus.artifacts.hook.CrownHook;
 import com.argutus.artifacts.hook.FactionsHook;
@@ -17,7 +18,7 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * ArgutusArtifacts 1.0.0 — named, unique, PHYSICAL artifacts for
+ * ArgutusArtifacts 1.0.1 — named, unique, PHYSICAL artifacts for
  * the Argutus stack (SPEC A0–A15). Separate jar, softdepends on
  * ArgutusFactions / ArgutusCore / ArgutusNpcs / ArgutusFaith /
  * ArgutusCrown / ArgutusJustice / ArgutusCompanies / Vault and
@@ -45,6 +46,7 @@ import java.util.UUID;
  */
 public final class ArgutusArtifacts extends JavaPlugin {
     private ArtifactsManager manager;
+    private HookRetryDriver hookRetryDriver;
 
     @Override
     public void onEnable() {
@@ -57,9 +59,18 @@ public final class ArgutusArtifacts extends JavaPlugin {
         CompaniesHook companies = new CompaniesHook(getLogger());
         CoreHook core = new CoreHook(getLogger());
         VaultHook vault = new VaultHook(getLogger());
-        boolean fOk = factions.available();
         manager = new ArtifactsManager(this, factions, npcs, faith, crown, justice, companies, core, vault);
         manager.enable();
+        // Audit sweep 1.0.1 (HIGH-1): the enable-path available() calls in the
+        // log line below can no longer poison hook state (transients never
+        // latch), and this driver guarantees a later attempt for every hook
+        // that lost the enable race; a late Factions connect re-runs the
+        // deferred founding-regalia catch-up (HIGH-3).
+        hookRetryDriver = new HookRetryDriver(this,
+                List.of(factions, npcs, faith, crown, justice, companies, core, vault),
+                300L, 40, name -> { if ("ArgutusFactions".equals(name)) manager.retryCatchUp(); });
+        hookRetryDriver.start(200L);
+        boolean fOk = factions.available();
         getServer().getPluginManager().registerEvents(new ArtifactListener(manager), this);
         ArtifactHub hub = new ArtifactHub(manager);
         getServer().getPluginManager().registerEvents(hub, this);
@@ -79,7 +90,7 @@ public final class ArgutusArtifacts extends JavaPlugin {
     }
 
     @Override
-    public void onDisable() { if (manager != null) manager.disable(); }
+    public void onDisable() { if (hookRetryDriver != null) hookRetryDriver.stop(); if (manager != null) manager.disable(); }
 
     /** House-pattern accessor for reflective consumers. */
     public ArtifactsManager manager() { return manager; }

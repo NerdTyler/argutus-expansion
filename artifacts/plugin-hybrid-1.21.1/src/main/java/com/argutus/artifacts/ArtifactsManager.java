@@ -9,6 +9,7 @@ import com.argutus.artifacts.hook.JusticeHook;
 import com.argutus.artifacts.hook.NpcsHook;
 import com.argutus.artifacts.hook.VaultHook;
 import com.argutus.artifacts.logic.ArtifactLogic;
+import com.argutus.artifacts.logic.DayBoundary;
 import com.argutus.artifacts.logic.FameMath;
 import com.argutus.artifacts.logic.PrestigeMath;
 import com.argutus.artifacts.logic.RansomMath;
@@ -103,10 +104,16 @@ public final class ArtifactsManager {
 
     public void enable() {
         idKey = new NamespacedKey(plugin, "artifact_id");
+        configureDayBoundary();
         store = new ArtifactsStore(plugin.getDataFolder());
         data = store.load();
         if (!data.catchUpDone) catchUp();
         startScheduler();
+    }
+
+    /** Re-run the first-run catch-up when its hook-dependent work was deferred (HIGH-3). */
+    public void retryCatchUp() {
+        if (data != null && !data.catchUpDone) catchUp();
     }
 
     public void disable() { save(); }
@@ -127,7 +134,24 @@ public final class ArtifactsManager {
     public CompaniesHook companies() { return companies; }
     public VaultHook vault() { return vault; }
 
-    public static long today() { return System.currentTimeMillis() / 86_400_000L; }
+    // Audit sweep 1.0.1 (MED-14): today() is the Detroit service day (04:00
+    // reset, configured zone) — the SAME boundary the daily scheduler uses —
+    // not the UTC epoch day. Zone/reset are set from config at enable; the
+    // defaults match the shipped config so pre-enable calls stay consistent.
+    private static volatile ZoneId dayZone = DayBoundary.DEFAULT_ZONE;
+    private static volatile LocalTime dayReset = DayBoundary.DEFAULT_RESET;
+
+    private void configureDayBoundary() {
+        try { dayZone = ZoneId.of(cfgS("timezone", "America/Detroit")); }
+        catch (Exception e) { plugin.getLogger().warning("Bad timezone in config - falling back to America/Detroit."); dayZone = DayBoundary.DEFAULT_ZONE; }
+        try { dayReset = LocalTime.parse(cfgS("daily-reset-time", "04:00")); }
+        catch (Exception e) { plugin.getLogger().warning("Bad daily-reset-time in config - falling back to 04:00."); dayReset = DayBoundary.DEFAULT_RESET; }
+    }
+
+    public static long today() { return DayBoundary.epochDayNow(dayZone, dayReset); }
+
+    /** The service-date string the daily watermark is stamped with. */
+    public static String todayString(ZonedDateTime now) { return DayBoundary.serviceDate(now, dayReset).toString(); }
 
     private double cfg(String path, double def) { return plugin.getConfig().getDouble(path, def); }
     private int cfgI(String path, int def) { return plugin.getConfig().getInt(path, def); }
@@ -491,9 +515,12 @@ public final class ArtifactsManager {
     private void catchUp() {
         // (a) each existing faction is OFFERED one founding-regalia mint at the
         // seeded discount — a prompt in the hub, highlighted, un-nagged.
-        if (factions.available())
+        boolean factionsRan = false;
+        if (factions.available()) {
             for (FactionsHook.FactionInfo f : factions.allFactions())
                 if (!data.foundingOffers.contains(f.id().toString())) data.foundingOffers.add(f.id().toString());
+            factionsRan = true;
+        }
         // (b) Faith holy-site temples as relic-eligible homes: registered by
         // reference — canonization reads Faith's own registry live (FaithHook),
         // so there is nothing to copy and nothing to go stale.
@@ -530,7 +557,17 @@ public final class ArtifactsManager {
                 }
             }
         }
-        data.catchUpDone = true;
+        // Audit sweep 1.0.1 (HIGH-3): catchUpDone is set ONLY after the
+        // hook-dependent work (the founding-regalia offers) actually ran.
+        // If Factions was unavailable, it stays false and a later boot /
+        // enable / Factions late-connect retries — the seeded-artifact work
+        // above is idempotent (name-checked), so re-running is safe.
+        if (factionsRan) {
+            data.catchUpDone = true;
+        } else {
+            plugin.getLogger().info("ArgutusArtifacts catch-up DEFERRED: ArgutusFactions unavailable, "
+                    + "so founding-regalia offers were not made - catchUpDone left false; will retry.");
+        }
         save();
         plugin.getLogger().info("ArgutusArtifacts catch-up: founding-regalia offers for "
                 + data.foundingOffers.size() + " faction(s); " + seeded.size() + " seeded world artifact(s) on the books.");
@@ -1391,12 +1428,22 @@ public final class ArtifactsManager {
                 ZoneId zone = ZoneId.of(cfgS("timezone", "America/Detroit"));
                 LocalTime reset = LocalTime.parse(cfgS("daily-reset-time", "04:00"));
                 ZonedDateTime nowZ = ZonedDateTime.now(zone);
-                String todayStr = LocalDate.now(zone).toString();
+                String todayStr = DayBoundary.serviceDate(nowZ, reset).toString();
                 if (!todayStr.equals(data.lastDailyDate) && !nowZ.toLocalTime().isBefore(reset)) {
-                    data.lastDailyDate = todayStr;
-                    String report = reconcile();
-                    plugin.getLogger().info("ArgutusArtifacts daily reconciliation: " + report);
-                    save();
+                    // Audit sweep 1.0.1 (MED-7): the watermark is stamped ONLY
+                    // after the cycle body succeeds. An exception leaves
+                    // lastDailyDate untouched (logged, not marked done), so
+                    // the cycle retries on the next tick instead of silently
+                    // skipping the rest of the day.
+                    try {
+                        String report = reconcile();
+                        plugin.getLogger().info("ArgutusArtifacts daily reconciliation: " + report);
+                        data.lastDailyDate = todayStr;
+                        save();
+                    } catch (Exception cycleError) {
+                        plugin.getLogger().warning("ArgutusArtifacts daily cycle failed (watermark NOT stamped, will retry): "
+                                + cycleError.getMessage());
+                    }
                 }
                 checkVesting();
             } catch (Exception e) {

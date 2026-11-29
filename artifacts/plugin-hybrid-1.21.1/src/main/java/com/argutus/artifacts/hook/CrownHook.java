@@ -25,9 +25,10 @@ import java.util.logging.Logger;
  * surface binds, events are dropped silently per A15 (no ledger
  * seam exists to take them) and the drop is logged once.
  */
-public final class CrownHook {
+public final class CrownHook implements RetryableHook {
     private final Logger logger;
     private boolean resolved, ok, seamMissingLogged;
+    private boolean absentWarned, notReadyWarned, managerNullWarned;
     private Object target;
     private Method appendMethod;
 
@@ -35,15 +36,37 @@ public final class CrownHook {
 
     private boolean resolve() {
         if (resolved) return ok;
+        Plugin p = Bukkit.getPluginManager().getPlugin("ArgutusCrown");
+        if (p == null) {
+            if (!absentWarned) { absentWarned = true;
+                logger.info("ArgutusCrown not present (yet) - prestige publishes for local surfaces only; legitimacy events dropped (A15); will retry."); }
+            return false;
+        }
+        if (!p.isEnabled()) {
+            if (!notReadyWarned) { notReadyWarned = true;
+                logger.info("ArgutusCrown present but not enabled yet - crown hook will retry."); }
+            return false;
+        }
+        Object mgr = null;
+        boolean managerSeam = false;
+        try {
+            java.lang.reflect.Method mm = p.getClass().getMethod("manager");
+            managerSeam = true;
+            mgr = mm.invoke(p);
+        } catch (NoSuchMethodException ignored) {
+            // No manager() seam on this build - plugin-only search below is the tolerant path.
+        } catch (ReflectiveOperationException e) {
+            if (!managerNullWarned) { managerNullWarned = true;
+                logger.info("ArgutusCrown manager() not ready yet - crown hook will retry, NOT cached."); }
+            return false;
+        }
+        if (managerSeam && mgr == null) {
+            if (!managerNullWarned) { managerNullWarned = true;
+                logger.info("ArgutusCrown manager() is null (not finished enabling) - crown hook will retry, NOT cached."); }
+            return false;
+        }
         resolved = true;
         try {
-            Plugin p = Bukkit.getPluginManager().getPlugin("ArgutusCrown");
-            if (p == null) {
-                logger.info("ArgutusCrown not present - prestige publishes for local surfaces only; legitimacy events dropped (A15).");
-                return false;
-            }
-            Object mgr = null;
-            try { mgr = p.getClass().getMethod("manager").invoke(p); } catch (ReflectiveOperationException ignored) {}
             for (Object t : new Object[]{p, mgr}) {
                 if (t == null) continue;
                 for (String name : new String[]{"recordLegitimacyEvent", "appendLegitimacyEvent", "recordCrownEvent"}) {
@@ -62,13 +85,18 @@ public final class CrownHook {
                         : " (legitimacy event seam bound)."));
             return true;
         } catch (RuntimeException e) {
-            logger.warning("ArgutusCrown hook failed (" + e.getMessage() + ") - Crown interlock off.");
+            logger.warning("ArgutusCrown hook HARD-CACHED (genuine post-enable failure; will not retry) (" + e.getMessage() + ") - Crown interlock off.");
             ok = false;
             return false;
         }
     }
 
     public boolean available() { return resolve(); }
+
+    @Override public String hookName() { return "ArgutusCrown"; }
+    @Override public boolean attemptConnect() { return available(); }
+    @Override public boolean isConnected() { return resolved && ok; }
+    @Override public boolean isHardFailed() { return resolved && !ok; }
 
     /** True when a live event-append seam is bound (false = events drop silently, A15). */
     public boolean eventSeamBound() { resolve(); return appendMethod != null; }

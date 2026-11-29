@@ -5,7 +5,7 @@
     <modelVersion>4.0.0</modelVersion>
     <groupId>com.argutus</groupId>
     <artifactId>ArgutusBlockades</artifactId>
-    <version>1.0.1</version>
+    <version>1.0.2</version>
     <packaging>jar</packaging>
     <name>ArgutusBlockades</name>
     <description>Naval blockades for Argutus Gaming - one war action (SPEC B1-B14): fleet commitments against enemy ports inside declared wars, effectiveness wired from ArgutusNPCs ShipMath, ONE additive Crown exhaustion term proposed via the blockadePressureOf seam, coalition pooling (R69), fleet-service mercenary hulls (R70), mercenary garrisons in portGuards (R71), player-piloted blockade runners (R72), buy-off by free acceptance only (R68), no lapse ending (R67)</description>

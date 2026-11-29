@@ -23,9 +23,10 @@ import java.util.logging.Logger;
  * there is no second evidence math here.
  * Without Justice: theft is grievance + provenance only (A15).
  */
-public final class JusticeHook {
+public final class JusticeHook implements RetryableHook {
     private final Logger logger;
     private boolean resolved, ok;
+    private boolean absentWarned, notReadyWarned;
     private Object justicePlugin;
     private Method recordOffenseMethod;
 
@@ -33,13 +34,19 @@ public final class JusticeHook {
 
     private boolean resolve() {
         if (resolved) return ok;
+        Plugin p = Bukkit.getPluginManager().getPlugin("ArgutusJustice");
+        if (p == null) {
+            if (!absentWarned) { absentWarned = true;
+                logger.info("ArgutusJustice not present (yet) - artifact theft is grievance + provenance only (A15); will retry."); }
+            return false;
+        }
+        if (!p.isEnabled()) {
+            if (!notReadyWarned) { notReadyWarned = true;
+                logger.info("ArgutusJustice present but not enabled yet - theft hook will retry."); }
+            return false;
+        }
         resolved = true;
         try {
-            Plugin p = Bukkit.getPluginManager().getPlugin("ArgutusJustice");
-            if (p == null) {
-                logger.info("ArgutusJustice not present - artifact theft is grievance + provenance only (A15).");
-                return false;
-            }
             recordOffenseMethod = p.getClass().getMethod("recordOffense",
                     String.class, String.class, String.class, String.class);
             justicePlugin = p;
@@ -47,13 +54,18 @@ public final class JusticeHook {
             logger.info("ArgutusJustice hooked - artifact theft files aggravated theft cases.");
             return true;
         } catch (ReflectiveOperationException | RuntimeException e) {
-            logger.warning("ArgutusJustice hook failed (" + e.getMessage() + ") - theft is provenance only.");
+            logger.warning("ArgutusJustice hook HARD-CACHED (genuine post-enable signature failure; will not retry) (" + e.getMessage() + ") - theft is provenance only.");
             ok = false;
             return false;
         }
     }
 
     public boolean available() { return resolve(); }
+
+    @Override public String hookName() { return "ArgutusJustice"; }
+    @Override public boolean attemptConnect() { return available(); }
+    @Override public boolean isConnected() { return resolved && ok; }
+    @Override public boolean isHardFailed() { return resolved && !ok; }
 
     /**
      * File the theft case. Returns the Justice offense record id,

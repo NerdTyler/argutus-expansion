@@ -1,12 +1,15 @@
 package com.argutus.letters.store;
 
+import com.argutus.letters.logic.LetterMath;
 import com.argutus.letters.model.LetterRec;
 import com.argutus.letters.model.SealRec;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -32,6 +35,47 @@ public final class LettersData {
 
     public String lastDailyDate = "";
     public int letterSeq;
+
+    // ---- MED-9 (audit 2026-11-28): PERSISTED delivery state ----
+    // Before 1.0.1 these lived only in LettersManager memory, so a
+    // restart re-rolled intercepts for in-transit letters (a letter
+    // that already passed unseen could be seized after the fact, with
+    // ledger/grievance effects double-firing) and let claimBook issue
+    // a SECOND physical copy of an already-claimed book (duplication).
+    // Now they live here, in the store: an intercept outcome is rolled
+    // at most once ever, a claimed book stays claimed, and the route
+    // legs an intercept roll reads survive restart too.
+    // Migration: saves written before 1.0.1 simply lack these keys —
+    // fromMap defaults them EMPTY (the pre-fix in-memory behavior), so
+    // no outcome for a letter already delivered is retroactively
+    // changed; letters dispatched after the fix accumulate the state.
+    public final Set<String> interceptResolved = new LinkedHashSet<>();
+    public final Set<String> bookClaimed = new LinkedHashSet<>();
+    /** letter id -> route legs, each encoded "distanceBlocks:MODE" (§L6.1). */
+    public final Map<String, List<String>> routes = new LinkedHashMap<>();
+
+    /** Route legs for a letter, decoded; empty when none were persisted. */
+    public List<LetterMath.Leg> routeLegs(String letterId) {
+        List<String> enc = routes.get(letterId);
+        if (enc == null) return List.of();
+        List<LetterMath.Leg> out = new ArrayList<>();
+        for (String s : enc) {
+            int i = s == null ? -1 : s.lastIndexOf(':');
+            if (i <= 0) continue;
+            try {
+                out.add(new LetterMath.Leg(Double.parseDouble(s.substring(0, i)),
+                        LetterMath.Mode.valueOf(s.substring(i + 1))));
+            } catch (IllegalArgumentException ignored) {}
+        }
+        return out;
+    }
+
+    /** Persist route legs for a letter (encoded "distanceBlocks:MODE"). */
+    public void putRouteLegs(String letterId, List<LetterMath.Leg> legs) {
+        List<String> enc = new ArrayList<>();
+        for (LetterMath.Leg leg : legs) enc.add(leg.distanceBlocks() + ":" + leg.mode().name());
+        routes.put(letterId, enc);
+    }
 
     // ---- lookups ----
     public LetterRec byId(String id) {
@@ -86,6 +130,11 @@ public final class LettersData {
         m.put("deskChests", new LinkedHashMap<>(deskChests));
         m.put("lastDailyDate", lastDailyDate);
         m.put("letterSeq", letterSeq);
+        m.put("interceptResolved", new ArrayList<>(interceptResolved));
+        m.put("bookClaimed", new ArrayList<>(bookClaimed));
+        Map<String, Object> rt = new LinkedHashMap<>();
+        for (Map.Entry<String, List<String>> e : routes.entrySet()) rt.put(e.getKey(), new ArrayList<>(e.getValue()));
+        m.put("routes", rt);
         return m;
     }
 
@@ -110,6 +159,22 @@ public final class LettersData {
         }
         d.lastDailyDate = LetterRec.str(m.get("lastDailyDate"), "");
         d.letterSeq = (int) LetterRec.lng(m.get("letterSeq"), 0);
+        // MED-9: absent keys (pre-1.0.1 saves) default EMPTY — see field note.
+        for (String key : new String[]{"interceptResolved", "bookClaimed"}) {
+            Object v = m.get(key);
+            if (v instanceof List<?> list) {
+                Set<String> target = key.equals("interceptResolved") ? d.interceptResolved : d.bookClaimed;
+                for (Object o : list) if (o != null) target.add(String.valueOf(o));
+            }
+        }
+        Object rt = m.get("routes");
+        if (rt instanceof Map<?, ?> map) {
+            for (Map.Entry<?, ?> e : map.entrySet()) {
+                List<String> legs = new ArrayList<>();
+                if (e.getValue() instanceof List<?> list) for (Object o : list) if (o != null) legs.add(String.valueOf(o));
+                d.routes.put(String.valueOf(e.getKey()), legs);
+            }
+        }
         return d;
     }
 }

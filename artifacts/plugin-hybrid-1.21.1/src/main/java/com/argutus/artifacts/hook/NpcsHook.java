@@ -23,9 +23,10 @@ import java.util.logging.Logger;
  * manager() -> NpcManager.designatedHeirOf(UUID) -> NpcRecord
  * (uuid() / name() accessors read tolerantly).
  */
-public final class NpcsHook {
+public final class NpcsHook implements RetryableHook {
     private final Logger logger;
     private boolean resolved, ok;
+    private boolean absentWarned, notReadyWarned, managerNullWarned;
     private Object manager;
     private Method designatedHeirMethod;
 
@@ -33,28 +34,51 @@ public final class NpcsHook {
 
     private boolean resolve() {
         if (resolved) return ok;
+        Plugin p = Bukkit.getPluginManager().getPlugin("ArgutusNpcs");
+        if (p == null) {
+            if (!absentWarned) { absentWarned = true;
+                logger.info("ArgutusNPCs not present (yet) - no citizen smiths or citizen inheritance (A15); player paths only; will retry."); }
+            return false;
+        }
+        if (!p.isEnabled()) {
+            if (!notReadyWarned) { notReadyWarned = true;
+                logger.info("ArgutusNPCs present but not enabled yet - NPCs hook will retry."); }
+            return false;
+        }
+        Object mgrObj;
+        try { mgrObj = p.getClass().getMethod("manager").invoke(p); }
+        catch (ReflectiveOperationException e) {
+            resolved = true; ok = false;
+            logger.warning("ArgutusNPCs hook HARD-CACHED (genuine post-enable signature failure; will not retry) - manager() seam failed (" + e.getMessage() + ").");
+            return false;
+        }
+        if (mgrObj == null) {
+            if (!managerNullWarned) { managerNullWarned = true;
+                logger.info("ArgutusNPCs manager() is null (not finished enabling) - NPCs hook will retry, NOT cached."); }
+            return false;
+        }
+        manager = mgrObj;
         resolved = true;
         try {
-            Plugin p = Bukkit.getPluginManager().getPlugin("ArgutusNpcs");
-            if (p == null) {
-                logger.info("ArgutusNPCs not present - no citizen smiths or citizen inheritance (A15); player paths only.");
-                return false;
-            }
-            manager = p.getClass().getMethod("manager").invoke(p);
             try { designatedHeirMethod = manager.getClass().getMethod("designatedHeirOf", UUID.class); }
             catch (NoSuchMethodException e) { designatedHeirMethod = null; }
             ok = true;
             logger.info("ArgutusNPCs hooked - heirs, citizen custody and citizen smiths live"
                     + (designatedHeirMethod == null ? " (no designatedHeirOf surface on this build - heir path degrades to line/vault)." : "."));
             return true;
-        } catch (ReflectiveOperationException | RuntimeException e) {
-            logger.warning("ArgutusNPCs hook failed (" + e.getMessage() + ") - player paths only.");
+        } catch (RuntimeException e) {
+            logger.warning("ArgutusNPCs hook HARD-CACHED (genuine post-enable signature failure; will not retry) (" + e.getMessage() + ") - player paths only.");
             ok = false;
             return false;
         }
     }
 
     public boolean available() { return resolve(); }
+
+    @Override public String hookName() { return "ArgutusNPCs"; }
+    @Override public boolean attemptConnect() { return available(); }
+    @Override public boolean isConnected() { return resolved && ok; }
+    @Override public boolean isHardFailed() { return resolved && !ok; }
 
     /**
      * The designated heir of a player (NPCs section 28.11 heirs

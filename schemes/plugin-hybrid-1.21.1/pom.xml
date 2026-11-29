@@ -5,7 +5,7 @@
     <modelVersion>4.0.0</modelVersion>
     <groupId>com.argutus</groupId>
     <artifactId>ArgutusSchemes</artifactId>
-    <version>1.0.0-hybrid1</version>
+    <version>1.0.1-hybrid1</version>
     <packaging>jar</packaging>
     <name>ArgutusSchemes</name>
     <description>Espionage offensive-half addon for Argutus Gaming - schemes (fabricate claim, sway/turn + overt player bribes, undermine, assassination) and the HUNT counter-scheme, riding the Phase 9 espionage runtime</description>

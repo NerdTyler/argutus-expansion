@@ -33,7 +33,7 @@ import java.util.logging.Logger;
  * exposes them; they commit as the HIRER's contribution. The
  * contract group itself lives in NPCs - this hook never builds it.
  */
-public final class NpcsHook implements BlockadeMath.EffectivenessSource {
+public final class NpcsHook implements BlockadeMath.EffectivenessSource, RetryableHook {
 
     public record PortInfo(String id, String name, double capacity, UUID owner) {}
     public record ShipInfo(String id, String name, int tier, boolean armed, boolean committed, boolean mercenary) {}
@@ -46,21 +46,32 @@ public final class NpcsHook implements BlockadeMath.EffectivenessSource {
 
     public NpcsHook(Logger logger) { this.logger = logger; }
 
+    private boolean warnedAbsent, warnedNotReady, warnedNoManager;
     private boolean resolve() {
         if (resolved) return ok;
-        resolved = true;
+        Plugin plugin = Bukkit.getPluginManager().getPlugin("ArgutusNpcs");
+        if (plugin == null) {
+            if (!warnedAbsent) { warnedAbsent = true; logger.info("ArgutusNpcs not present (yet) - no ports, no ships, no blockades (geography is the gate, SPEC B2); hook will retry."); }
+            return false;
+        }
+        if (!plugin.isEnabled()) {
+            if (!warnedNotReady) { warnedNotReady = true; logger.info("ArgutusNpcs present but not enabled yet - hook will retry."); }
+            return false;
+        }
         try {
-            Plugin plugin = Bukkit.getPluginManager().getPlugin("ArgutusNpcs");
-            if (plugin == null) {
-                logger.info("ArgutusNpcs not present - no ports, no ships, no blockades (geography is the gate, SPEC B2).");
-                return false;
-            }
-            try { manager = plugin.getClass().getMethod("manager").invoke(plugin); }
+            Object mgrObj;
+            try { mgrObj = plugin.getClass().getMethod("manager").invoke(plugin); }
             catch (NoSuchMethodException e) {
                 var f = plugin.getClass().getDeclaredField("manager");
                 f.setAccessible(true);
-                manager = f.get(plugin);
+                mgrObj = f.get(plugin);
             }
+            if (mgrObj == null) {
+                if (!warnedNoManager) { warnedNoManager = true; logger.info("ArgutusNpcs manager still null - hook will retry."); }
+                return false;
+            }
+            manager = mgrObj;
+            resolved = true;
             try {
                 Class<?> shipMath = Class.forName("com.argutus.npcs.logic.ShipMath", true, plugin.getClass().getClassLoader());
                 shipMathEffectiveness = shipMath.getMethod("blockadeEffectiveness", int.class, int.class);
@@ -74,13 +85,17 @@ public final class NpcsHook implements BlockadeMath.EffectivenessSource {
             logger.info("ArgutusNpcs hooked - ShipMath effectiveness " + (effectivenessMissing ? "MISSING" : "wired") + ".");
             return true;
         } catch (ReflectiveOperationException | RuntimeException e) {
-            logger.warning("ArgutusNpcs hook failed (" + e.getMessage() + ") - port/ship inputs read as empty.");
-            ok = false;
+            resolved = true; ok = false;
+            logger.warning("HARD FAILURE (cached): ArgutusNpcs enabled but reflective signature resolution failed (" + e.getMessage() + ") - port/ship inputs read as empty until restart.");
             return false;
         }
     }
 
     public boolean available() { return resolve(); }
+    @Override public String hookName() { return "ArgutusNpcs"; }
+    @Override public boolean attemptConnect() { return available(); }
+    @Override public boolean isConnected() { return resolved && ok; }
+    @Override public boolean isHardFailed() { return resolved && !ok; }
 
     /**
      * THE effectiveness call (B4): a passthrough to NPCs ShipMath.

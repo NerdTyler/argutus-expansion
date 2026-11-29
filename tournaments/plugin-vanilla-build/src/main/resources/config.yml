@@ -35,9 +35,12 @@ tournaments:
   grounds-radius: 48             # §T2/T10: the protected grounds region around the grounds point (blocks)
   faith-gate: ""                 # §T9: HARD | ADVISORY - blank = the §T9 default (HARD for
                                  # Theocracy hosts, ADVISORY otherwise)
-  renown-file: "renown.yml"      # §T8/R32: the SHARED renown store. At deploy time this file is
-                                 # shared between both servers (single-file bind mount, the
-                                 # races/wallet pattern) - an absolute path may be set instead.
+  renown-file: "renown.yml"      # §T8/R32: the SHARED renown store. Since 1.0.2 the store is a
+                                 # per-person DIRECTORY derived from this path ("renown.yml" ->
+                                 # the "renown/" directory beside it, one file per person, the
+                                 # ArgutusCore PlayerFiles pattern) - at deploy time that DIRECTORY
+                                 # is shared between both servers (bind mount). A legacy renown.yml
+                                 # file is imported once. An absolute path may be set instead.
   caps: { melee: 32, archery: 32, archery-duel: 16, team-melee: 8, grand-melee: 32 }  # §T4 per-format entrant caps
   team-size: 4                   # §T5: team melee team size
   target-archery: { arrows-per-round: 5, rounds: 3, ring-radii: [0.5, 1.0, 1.5, 2.5] }  # §T5 target scoring rings (blocks from centre)

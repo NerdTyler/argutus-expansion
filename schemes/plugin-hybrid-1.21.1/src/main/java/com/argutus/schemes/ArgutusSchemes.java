@@ -13,7 +13,7 @@ import com.argutus.schemes.logic.SchemeMath;
 import java.util.UUID;
 
 /**
- * ArgutusSchemes 1.0.0 — espionage's offensive half for the Argutus
+ * ArgutusSchemes 1.0.1 — espionage's offensive half for the Argutus
  * stack (SPEC.md §S0–§S16, rulings R54–R60). Four schemes —
  * Fabricate Claim, Sway/Turn (citizens covertly; players only via
  * the R56 OVERT bribe), Undermine, Assassination (citizens only,

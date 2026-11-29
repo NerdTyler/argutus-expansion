@@ -31,7 +31,7 @@ import java.util.logging.Logger;
  *   WarData: fields since / types / endedAt; the wars map key is "a|b"
  *   TreasuryLedger: balance(), deposit(double), withdraw(double)
  */
-public final class FactionsHook {
+public final class FactionsHook implements RetryableHook {
 
     public record FactionInfo(UUID id, String name, UUID leader,
                               Map<UUID, Integer> memberRanks, long createdAt) {
@@ -46,6 +46,7 @@ public final class FactionsHook {
 
     private final Logger logger;
     private boolean resolved, ok;
+    private boolean absentWarned, notReadyWarned, managerNullWarned;
     private Object manager;
     private Method factionOfMethod, byIdMethod, allFactionsMethod, warsMethod, saveMethod;
     private Method fId, fName, fLeader, fTreasury, fMembers, fCreatedAt;
@@ -56,14 +57,33 @@ public final class FactionsHook {
 
     private boolean resolve() {
         if (resolved) return ok;
+        Plugin p = Bukkit.getPluginManager().getPlugin("ArgutusFactions");
+        if (p == null) {
+            if (!absentWarned) { absentWarned = true;
+                logger.info("ArgutusFactions not present (yet) - Artifacts runs its personal subset (A15): no faction regalia, vaults or displays; will retry."); }
+            return false;
+        }
+        if (!p.isEnabled()) {
+            if (!notReadyWarned) { notReadyWarned = true;
+                logger.info("ArgutusFactions present but not enabled yet - factions hook will retry."); }
+            return false;
+        }
+        Object mgrObj;
+        try { mgrObj = p.getClass().getMethod("manager").invoke(p); }
+        catch (ReflectiveOperationException e) {
+            // manager() seam itself unreachable on an enabled plugin: genuine failure.
+            resolved = true; ok = false;
+            logger.warning("ArgutusFactions hook HARD-CACHED (genuine post-enable signature failure; will not retry) - manager() seam failed (" + e.getMessage() + ").");
+            return false;
+        }
+        if (mgrObj == null) {
+            if (!managerNullWarned) { managerNullWarned = true;
+                logger.info("ArgutusFactions manager() is null (not finished enabling) - factions hook will retry, NOT cached."); }
+            return false;
+        }
+        manager = mgrObj;
         resolved = true;
         try {
-            Plugin p = Bukkit.getPluginManager().getPlugin("ArgutusFactions");
-            if (p == null) {
-                logger.info("ArgutusFactions not present - Artifacts runs its personal subset (A15): no faction regalia, vaults or displays.");
-                return false;
-            }
-            manager = p.getClass().getMethod("manager").invoke(p);
             Class<?> mgr = manager.getClass();
             factionOfMethod = mgr.getMethod("factionOf", UUID.class);
             byIdMethod = mgr.getMethod("byId", UUID.class);
@@ -85,13 +105,18 @@ public final class FactionsHook {
             logger.info("ArgutusFactions hooked - faction regalia, vaults, displays and war-state capture live.");
             return true;
         } catch (ReflectiveOperationException | RuntimeException e) {
-            logger.warning("ArgutusFactions hook failed (" + e.getMessage() + ") - Artifacts personal subset only.");
+            logger.warning("ArgutusFactions hook HARD-CACHED (genuine post-enable signature failure; will not retry) (" + e.getMessage() + ") - Artifacts personal subset only.");
             ok = false;
             return false;
         }
     }
 
     public boolean available() { return resolve(); }
+
+    @Override public String hookName() { return "ArgutusFactions"; }
+    @Override public boolean attemptConnect() { return available(); }
+    @Override public boolean isConnected() { return resolved && ok; }
+    @Override public boolean isHardFailed() { return resolved && !ok; }
 
     private boolean resolveTreasury(Object faction) {
         if (tBalance != null) return true;

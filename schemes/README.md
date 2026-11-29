@@ -14,6 +14,14 @@ ArgutusCrown / ArgutusJustice / Vault and degrades per seam (see
 the Phase 10 build report for the seam list). Without Factions
 the scheme systems stay off — a scheme is a faction act.
 
+## Status (2026-11-28): 1.0.1 / 1.0.1-hybrid1 BUILT + TESTED + STAGED, not deployed
+
+- **1.0.1 audit-fix sweep (2026-11-28):** HIGH-1 hook discipline
+  (HookLatch — transients never latch, CrownHook null-seam fixed,
+  Vault provider race fixed), MED-7 daily watermark stamped only
+  after a fully successful cycle, MED-8 atomic temp+rename saves.
+  Full record: SPEC.md §S17. Jars in `staged-auditsweep/`.
+
 ## Status (2026-11-27): 1.0.0 BUILT + TESTED + STAGED, not deployed
 
 - Full design in [SPEC.md](SPEC.md) (§S0–§S16, rulings R54–R60):
@@ -45,10 +53,11 @@ the scheme systems stay off — a scheme is a faction act.
 
 ## Builds
 
-- `plugin-vanilla-build/` — Paper 26.3 (JDK 25), version `1.0.0`
-- `plugin-hybrid-1.21.1/` — MC 1.21.1 / Youer (JDK 21 target), version `1.0.0-hybrid1`
-- Tests: 36 per variant (SchemeMath 13, SchemeValidation 8,
-  SchemeEngine 13, SchemesData codec 2), all green.
+- `plugin-vanilla-build/` — Paper 26.3 (JDK 25), version `1.0.1`
+- `plugin-hybrid-1.21.1/` — MC 1.21.1 / Youer (JDK 21 target), version `1.0.1-hybrid1`
+- Tests: 50 per variant (SchemeMath 13, SchemeValidation 8,
+  SchemeEngine 13, SchemesData codec 2, HookLatch 6,
+  DailyStamp 5, SchemesStore 3), all green.
 - Staged jars + sha256: `staged-phase10/` (deploy is the
   coordinator's job — players online).
 - GitHub: NO repo exists yet — push-ready NUL-delimited paths

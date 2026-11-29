@@ -5,7 +5,7 @@
     <modelVersion>4.0.0</modelVersion>
     <groupId>com.argutus</groupId>
     <artifactId>ArgutusArtifacts</artifactId>
-    <version>1.0.0-hybrid1</version>
+    <version>1.0.1-hybrid1</version>
     <packaging>jar</packaging>
     <name>ArgutusArtifacts</name>
     <description>Named, unique, physical artifacts with provenance ledgers for Argutus Gaming - one-of-one items, forging commissions, Faith canonization, capture/vesting, ransom escrow, inheritance by line, the rite of preservation, Crown legitimacy EVENTS (never scores), and dupe deletion</description>

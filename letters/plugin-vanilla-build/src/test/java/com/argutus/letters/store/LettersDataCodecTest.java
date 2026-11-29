@@ -99,4 +99,45 @@ class LettersDataCodecTest {
         Map<String, Object> m = d.toMap();
         assertEquals(4, LettersData.fromMap(m).letters.size());
     }
+
+    @Test
+    void deliveryStateRoundTrips() {
+        // MED-9 (audit 2026-11-28): intercept resolution, claimed books
+        // and route legs are PERSISTED state — they must survive the
+        // codec (i.e. a restart) exactly.
+        LettersData d = new LettersData();
+        d.interceptResolved.add("L3");
+        d.interceptResolved.add("L4");
+        d.bookClaimed.add("L3");
+        d.putRouteLegs("L3", java.util.List.of(
+                new com.argutus.letters.logic.LetterMath.Leg(2400.5, com.argutus.letters.logic.LetterMath.Mode.ROAD),
+                new com.argutus.letters.logic.LetterMath.Leg(800, com.argutus.letters.logic.LetterMath.Mode.SHIP)));
+        LettersData back = LettersData.fromMap(d.toMap());
+        assertEquals(d.interceptResolved, back.interceptResolved);
+        assertEquals(d.bookClaimed, back.bookClaimed);
+        java.util.List<com.argutus.letters.logic.LetterMath.Leg> legs = back.routeLegs("L3");
+        assertEquals(2, legs.size());
+        assertEquals(2400.5, legs.get(0).distanceBlocks(), 0.001);
+        assertEquals(com.argutus.letters.logic.LetterMath.Mode.ROAD, legs.get(0).mode());
+        assertEquals(com.argutus.letters.logic.LetterMath.Mode.SHIP, legs.get(1).mode());
+        assertTrue(back.routeLegs("unknown").isEmpty());
+        // The persisted set is the re-roll guard: add() on the loaded
+        // set must report the letter already resolved.
+        assertTrue(!back.interceptResolved.add("L3"));
+        assertTrue(back.bookClaimed.contains("L3"));
+    }
+
+    @Test
+    void legacySaveWithoutDeliveryStateDefaultsEmpty() {
+        // MED-9 migration: a pre-1.0.1 save has none of the new keys.
+        // Absent keys default EMPTY (pre-fix behavior) — outcomes for
+        // letters already delivered are not retroactively changed.
+        java.util.Map<String, Object> legacy = new java.util.LinkedHashMap<>();
+        legacy.put("letterSeq", 5);
+        LettersData back = LettersData.fromMap(legacy);
+        assertTrue(back.interceptResolved.isEmpty());
+        assertTrue(back.bookClaimed.isEmpty());
+        assertTrue(back.routes.isEmpty());
+        assertEquals(5, back.letterSeq);
+    }
 }

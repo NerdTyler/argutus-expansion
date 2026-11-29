@@ -29,6 +29,30 @@ Idempotent: no matching records returns 0. 40/40 tests per
 variant. BUILT + TESTED + STAGED ONLY — NOT DEPLOYED; jars in
 `staged-phase10/` alongside 1.0.0.
 
+**1.0.2 (2026-11-28): audit-fix sweep** (audit
+`~/workspace/argutus-audit-2026-11-28.md`). Fixes: **HIGH-5** —
+`acceptOffer` persists the ACCEPTED state (blockade closed +
+immunity) BEFORE the Factions transfer commits, re-entry on a
+reloaded ACCEPTED offer never pays twice, and a failed transfer
+reverts to PENDING/open per the existing fail-safe. **MED-7** —
+daily cycle persists immediately after the upkeep withdrawal
+step, the `lastDailyDate` watermark is stamped only after the
+cycle body succeeds, and the body is exception-safe (logged,
+not silently marked done). **MED-8** — `BlockadeStore.save()`
+writes a temp file + atomic rename (`store/AtomicFiles`).
+**MED-10** — the runner premium checks the Vault deposit
+result; on failure the premium is zeroed, the treasury draw is
+refunded, and the run is logged unpaid. **HIGH-1** — all five
+hooks (Factions/Npcs/Justice/Crown/Vault) follow the NPCs 1.4.2
+RetryableHook pattern: transients (absent / not yet enabled /
+manager null / Vault present but no provider yet) never latch;
+only genuine post-enable reflective signature failures
+hard-cache, with a distinguishing "HARD FAILURE (cached)" log
+line; enable-path `available()` calls are log-only and cannot
+poison state. No locked design numbers changed. 45/45 tests
+per variant. BUILT + TESTED + STAGED ONLY — NOT DEPLOYED;
+jars in `staged-auditsweep/`.
+
 ## How it is wired (the seams — read before deploying)
 
 - **Effectiveness is NOT computed here.** Every E comes from

@@ -18,6 +18,7 @@ import com.argutus.tournaments.logic.SettlementMath;
 import com.argutus.tournaments.logic.SimMath;
 import com.argutus.tournaments.model.BoutRec;
 import com.argutus.tournaments.model.EntrantRec;
+import com.argutus.tournaments.model.PayoutRec;
 import com.argutus.tournaments.model.RenownRec;
 import com.argutus.tournaments.model.StakeRec;
 import com.argutus.tournaments.model.TournamentRec;
@@ -104,6 +105,7 @@ public final class TournamentsManager {
         store = new TournamentsStore(plugin.getDataFolder());
         data = store.load();
         renownStore = new RenownStore(plugin.getDataFolder(), cfgS("tournaments.renown-file", "renown.yml"));
+        retryPendingPayouts();
         startScheduler();
     }
 
@@ -141,8 +143,17 @@ public final class TournamentsManager {
         }));
     }
 
-    public static long todayEpochDay() {
-        return LocalDate.now(ZoneId.of("America/Detroit")).toEpochDay();
+    /** The configured zone (config "timezone") — ALL day math in this plugin reads it (1.0.2, audit LOW-11). */
+    public ZoneId zone() {
+        try { return ZoneId.of(cfgS("timezone", "America/Detroit")); }
+        catch (Exception e) { return ZoneId.of("America/Detroit"); }
+    }
+
+    public long todayEpochDay() { return epochDayAt(System.currentTimeMillis(), zone()); }
+
+    /** Pure day math (unit-tested): the epoch day of an instant in a zone. */
+    public static long epochDayAt(long epochMillis, ZoneId zone) {
+        return LocalDate.ofInstant(java.time.Instant.ofEpochMilli(epochMillis), zone).toEpochDay();
     }
 
     public boolean isLeader(FactionsHook.FactionInfo f, UUID player) {
@@ -160,12 +171,74 @@ public final class TournamentsManager {
 
     public RenownRec renownOf(String personKey) { return renown().of(personKey); }
 
-    /** Load-fresh, mutate, save — the shared-store write discipline (never clobber the other server). */
+    /**
+     * Load-fresh, mutate, save — ONE person's file only (1.0.2, audit
+     * HIGH-6, the ArgutusCore PlayerFiles treatment): the other
+     * server's records are never even read into this write, let alone
+     * clobbered by it.
+     */
     private synchronized void updateRenown(String personKey, String personName, java.util.function.Consumer<RenownRec> fn) {
-        RenownData rd = renownStore.load();
-        RenownRec r = rd.ofOrCreate(personKey, personName);
+        RenownRec r = renownStore.loadPerson(personKey);
+        if (r == null) {
+            r = new RenownRec();
+            r.personKey = personKey;
+            r.personName = personName == null ? "" : personName;
+        } else if (personName != null && !personName.isBlank()) {
+            r.personName = personName;
+        }
         fn.accept(r);
-        try { renownStore.save(rd); } catch (Exception e) { plugin.getLogger().warning("Renown save failed: " + e.getMessage()); }
+        try { renownStore.savePerson(r); } catch (Exception e) { plugin.getLogger().warning("Renown save failed: " + e.getMessage()); }
+    }
+
+    // ------------------------------------------------------------ pending external payouts (HIGH-5 / MED-10)
+
+    /**
+     * Queue a failed external payout for retry (1.0.2, audit MED-10).
+     * The caller's local record is already persisted in its terminal
+     * state (HIGH-5 ordering), so the caller path can never re-enter
+     * and double-pay; this persisted PENDING record is the single
+     * retry vehicle. Deduped on kind+target+amount+label so a repeat
+     * failure never stacks copies.
+     */
+    private void queuePendingPayout(String kind, String targetKey, double amount, String label) {
+        if (amount <= 0 || targetKey == null || targetKey.isBlank()) return;
+        for (PayoutRec q : data.pendingPayouts)
+            if (q.state.equals("PENDING") && q.kind.equals(kind) && q.targetKey.equals(targetKey)
+                    && Math.abs(q.amount - amount) < 0.001 && q.label.equals(label)) return;
+        PayoutRec q = new PayoutRec();
+        q.id = "P" + (++data.payoutSeq);
+        q.kind = kind; q.targetKey = targetKey; q.amount = amount; q.label = label;
+        data.pendingPayouts.add(q);
+        save();
+        plugin.getLogger().warning("External payout FAILED and was queued for retry (pending payout " + q.id + "): "
+                + kind + " " + targetKey + " +" + money(amount) + " — " + label);
+    }
+
+    private boolean attemptPayout(PayoutRec q) {
+        try {
+            return switch (q.kind) {
+                case "VAULT" -> vault.deposit(UUID.fromString(q.targetKey), q.amount);
+                case "TREASURY" -> factions.available() && factions.treasuryDeposit(UUID.fromString(q.targetKey), q.amount);
+                case "COMPANY" -> companies.available() && companies.treasuryDeposit(UUID.fromString(q.targetKey), q.amount);
+                default -> false;
+            };
+        } catch (IllegalArgumentException e) { return false; }
+    }
+
+    /** Retry every PENDING external payout; successes are marked PAID and persisted. Runs on enable, daily cycle, admin settle. */
+    public void retryPendingPayouts() {
+        if (data == null) return;
+        boolean changed = false;
+        for (PayoutRec q : data.pendingPayouts) {
+            if (!q.state.equals("PENDING")) continue;
+            if (attemptPayout(q)) {
+                q.state = "PAID";
+                changed = true;
+                plugin.getLogger().info("Pending payout " + q.id + " landed on retry: " + q.kind + " " + q.targetKey
+                        + " +" + money(q.amount) + " — " + q.label);
+            }
+        }
+        if (changed) save();
     }
 
     // ------------------------------------------------------------ §T3: calling a tournament
@@ -361,7 +434,10 @@ public final class TournamentsManager {
             e.feeState = "REFUNDED";
             save();
             if (!e.citizen()) {
-                try { vault.deposit(UUID.fromString(e.personKey), e.feePaid); } catch (IllegalArgumentException ignored) {}
+                boolean paid = false;
+                try { paid = vault.deposit(UUID.fromString(e.personKey), e.feePaid); } catch (IllegalArgumentException ignored) {}
+                if (!paid) queuePendingPayout("VAULT", e.personKey, e.feePaid,
+                        "entry fee refund " + e.id + " (" + e.tournamentId + " " + e.format + ")");
             }
         }
     }
@@ -873,9 +949,7 @@ public final class TournamentsManager {
         // Title + placement renown in the shared store (R32).
         if (!format.equals("team-melee")) {
             String title = RenownMath.titleFor(format, t.groundsName);
-            RenownData rd = renown();
-            for (RenownRec r : rd.records) r.titles.remove(title);
-            try { renownStore.save(rd); } catch (Exception ignored) {}
+            try { renownStore.stripTitle(title); } catch (Exception ignored) {}
             int fieldSize = (int) field.stream().filter(e -> !e.status.equals("WITHDRAWN")).count();
             updateRenown(winnerKey, nameOf(t, format, winnerKey), r -> {
                 r.titles.add(title); r.titlesWon++;
@@ -936,21 +1010,37 @@ public final class TournamentsManager {
         if (amount <= 0) return;
         if (e.citizen()) {
             double[] parts = PurseMath.championSplit(amount, cfgD("tournaments.champion-personal-share", 0.25));
-            if (e.faction != null && factions.available()) factions.treasuryDeposit(e.faction, parts[1]);
-            // The champion's personal share is credited to the citizen's own purse. NPCs exposes no
-            // purse-transfer API to sibling plugins (checked against the Justice NPCs hook surface),
-            // so the credit is ledgered here and in the Annals-facing record until NPCs grows one.
-            data.bookLedger.add("CHAMPION-PERSONAL " + t.id + " " + e.personName + " +" + money(parts[0])
-                    + " (citizen purse credit, §T7/R29; faction received " + money(parts[1]) + ")");
-            plugin.getLogger().info("Champion personal share credited (ledger): " + e.personName + " +" + money(parts[0]));
+            if (e.faction != null && parts[1] > 0) {
+                boolean deposited = factions.available() && factions.treasuryDeposit(e.faction, parts[1]);
+                if (!deposited) queuePendingPayout("TREASURY", e.faction.toString(), parts[1],
+                        "champion faction share " + t.id + " " + format + " (" + e.personName + ")");
+            }
+            // LOW-10 (1.0.2): the champion's personal share has NO real
+            // rail — ArgutusNPCs' published API (manager(), citizen
+            // counts; re-checked 2026-11-28) exposes no purse credit,
+            // and the citizen purse lives on NPCs-internal records.
+            // So the books must NOT claim it was credited: the share is
+            // recorded UNPAID / PENDING a NPCs purse API, never as paid.
+            data.bookLedger.add("CHAMPION-PERSONAL-UNPAID " + t.id + " " + e.personName + " +" + money(parts[0])
+                    + " PENDING — no NPCs purse API exists, share NOT credited (§T7/R29; faction share "
+                    + money(parts[1]) + " paid separately)");
+            plugin.getLogger().warning("Champion personal share UNPAID (pending a NPCs purse API — no rail exists, NOT credited): "
+                    + e.personName + " +" + money(parts[0]) + " in " + t.id + " " + format);
         } else {
-            try { vault.deposit(UUID.fromString(e.personKey), amount); } catch (IllegalArgumentException ignored) {}
+            boolean paid = false;
+            try { paid = vault.deposit(UUID.fromString(e.personKey), amount); } catch (IllegalArgumentException ignored) {}
+            if (!paid) queuePendingPayout("VAULT", e.personKey, amount,
+                    "purse winnings " + t.id + " " + format + " (" + e.personName + ")");
         }
     }
 
     private void payFaction(String factionKey, double amount, TournamentRec t, String format, String what) {
-        if (amount <= 0 || !factions.available()) return;
-        try { factions.treasuryDeposit(UUID.fromString(factionKey), amount); } catch (IllegalArgumentException ignored) {}
+        if (amount <= 0) return;
+        boolean paid = false;
+        if (factions.available()) {
+            try { paid = factions.treasuryDeposit(UUID.fromString(factionKey), amount); } catch (IllegalArgumentException ignored) {}
+        }
+        if (!paid) queuePendingPayout("TREASURY", factionKey, amount, what + " " + t.id + " " + format);
     }
 
     /** §T12 prize presentation at the podium: a named mundane blade until ArgutusArtifacts ships. */
@@ -1084,13 +1174,22 @@ public final class TournamentsManager {
         }
         save();
         // Money moves only now, against already-persisted PAID markers.
+        // Every deposit result is CHECKED (1.0.2, audit MED-10): a failed
+        // deposit is queued as a pending payout for retry — never
+        // silently destroyed while the stakes read PAID.
         for (var e : settlement.payouts().entrySet()) {
             if (!e.getKey().startsWith("npc:")) {
-                try { vault.deposit(UUID.fromString(e.getKey()), e.getValue()); } catch (IllegalArgumentException ignored) {}
+                boolean paid = false;
+                try { paid = vault.deposit(UUID.fromString(e.getKey()), e.getValue()); } catch (IllegalArgumentException ignored) {}
+                if (!paid) queuePendingPayout("VAULT", e.getKey(), e.getValue(), "book settle " + poolKey);
             }
         }
         // Licensed company book: the company keeps its cut as a transfer (R30).
-        if (licensedCompany != null && companies.available()) companies.treasuryDeposit(licensedCompany, settlement.houseCut());
+        if (licensedCompany != null && settlement.houseCut() > 0) {
+            boolean paid = companies.available() && companies.treasuryDeposit(licensedCompany, settlement.houseCut());
+            if (!paid) queuePendingPayout("COMPANY", licensedCompany.toString(), settlement.houseCut(),
+                    "licensed book cut " + poolKey);
+        }
     }
 
     /** Refund every escrowed stake in a tournament (cancellation, §T7/§T9). */
@@ -1107,7 +1206,11 @@ public final class TournamentsManager {
         if (refunds.isEmpty()) return;
         save();
         for (StakeRec s : refunds)
-            if (!s.citizen) { try { vault.deposit(UUID.fromString(s.bettorKey), s.amount); } catch (IllegalArgumentException ignored) {} }
+            if (!s.citizen) {
+                boolean paid = false;
+                try { paid = vault.deposit(UUID.fromString(s.bettorKey), s.amount); } catch (IllegalArgumentException ignored) {}
+                if (!paid) queuePendingPayout("VAULT", s.bettorKey, s.amount, "stake refund " + s.id + " (" + t.id + " cancelled)");
+            }
     }
 
     // ------------------------------------------------------------ §T6/§T7: suspend, resume, cancel, admin
@@ -1152,7 +1255,11 @@ public final class TournamentsManager {
         save();
         for (EntrantRec e : data.entrantsOf(t.id, null)) refundFee(e);
         refundAllStakes(t);
-        if (factions.available() && seedBack > 0) factions.treasuryDeposit(t.hostFaction, seedBack);
+        if (seedBack > 0) {
+            boolean returned = factions.available() && factions.treasuryDeposit(t.hostFaction, seedBack);
+            if (!returned) queuePendingPayout("TREASURY", t.hostFaction.toString(), seedBack,
+                    "tournament seed return " + t.id + " (cancelled)");
+        }
         String line = "Tournament " + t.id + (adminVoid ? " VOIDED by admin " + actorName : " cancelled by the host")
                 + " — seed " + money(seedBack) + " returned, all fees and stakes refunded (§T7).";
         core.annals("TOURNAMENT", line);
@@ -1170,6 +1277,7 @@ public final class TournamentsManager {
 
     /** Admin settle (§T14): force-settle a suspended card's COMPLETED placements; unfinished formats stay escrowed. */
     public String adminSettle(TournamentRec t, String actorName) {
+        retryPendingPayouts();
         List<String> settled = new ArrayList<>();
         List<String> alreadySettled = new ArrayList<>();
         for (String format : new ArrayList<>(t.drawnFormats)) {
@@ -1250,8 +1358,19 @@ public final class TournamentsManager {
                 var nowZ = java.time.ZonedDateTime.now(zone);
                 String todayStr = LocalDate.now(zone).toString();
                 if (!todayStr.equals(data.lastDailyDate) && !nowZ.toLocalTime().isBefore(reset)) {
-                    data.lastDailyDate = todayStr;
-                    runDailyCycle();
+                    // Watermark AFTER the work (1.0.2, audit MED-7): the
+                    // day is stamped done only when the cycle body has
+                    // completed; an exception is logged and the day
+                    // stays un-stamped, so the cycle retries next tick
+                    // instead of being silently skipped forever.
+                    try {
+                        runDailyCycle();
+                        data.lastDailyDate = todayStr;
+                        save();
+                    } catch (Exception cycleError) {
+                        plugin.getLogger().warning("Tournaments daily cycle FAILED for " + todayStr
+                                + " — day NOT marked done, will retry: " + cycleError.getMessage());
+                    }
                 }
             } catch (Exception e) { plugin.getLogger().warning("Tournaments daily check failed: " + e.getMessage()); }
             try { processBoutClocks(); } catch (Exception e) { plugin.getLogger().warning("Bout clock check failed: " + e.getMessage()); }
@@ -1260,6 +1379,7 @@ public final class TournamentsManager {
 
     /** The daily cycle (§T13): the ONLY scheduled processing — event-day bracket draws. No tournament called = zero work. */
     public void runDailyCycle() {
+        retryPendingPayouts();
         long today = todayEpochDay();
         for (TournamentRec t : data.active()) {
             if (t.eventDay <= today && t.state.equals("UPCOMING")) {

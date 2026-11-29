@@ -6,6 +6,7 @@ import com.argutus.schemes.hook.FactionsHook;
 import com.argutus.schemes.hook.JusticeHook;
 import com.argutus.schemes.hook.NpcsHook;
 import com.argutus.schemes.hook.VaultHook;
+import com.argutus.schemes.logic.DailyStamp;
 import com.argutus.schemes.logic.SchemeEngine;
 import com.argutus.schemes.logic.SchemeMath;
 import com.argutus.schemes.logic.SchemeSettings;
@@ -589,15 +590,38 @@ public final class SchemesManager {
                 LocalTime reset = LocalTime.parse(c.getString("daily-reset-time", "04:00"));
                 ZonedDateTime nowZ = ZonedDateTime.now(zone);
                 String todayStr = LocalDate.now(zone).toString();
-                if (!todayStr.equals(data.lastDailyDate) && !nowZ.toLocalTime().isBefore(reset)) {
-                    data.lastDailyDate = todayStr;
-                    dailyCycle();
-                    save();
+                if (DailyStamp.due(data.lastDailyDate, todayStr, nowZ.toLocalTime(), reset)) {
+                    runScheduledDailyCycle(todayStr);
                 }
             } catch (Exception e) {
                 plugin.getLogger().warning("Schemes daily check failed: " + e.getMessage());
             }
         }, 1200L, 1200L);
+    }
+
+    /**
+     * MED-7 fix (1.0.1): the watermark is stamped ONLY after the
+     * cycle body fully succeeds. The 1.0.0 code stamped
+     * lastDailyDate BEFORE the body (and dailyCycle's own save then
+     * persisted it), so a partial/failed cycle was recorded as
+     * done. Now: an exception in the body is logged, the stamp
+     * stays on the previous day, and the next scheduler check
+     * retries the day. Saves inside the body persist the OLD stamp,
+     * never the new day as done.
+     */
+    private void runScheduledDailyCycle(String todayStr) {
+        boolean succeeded;
+        try {
+            dailyCycle();
+            succeeded = true;
+        } catch (Exception e) {
+            plugin.getLogger().warning("Schemes daily cycle failed (" + e.getMessage()
+                    + ") - day NOT marked done; will retry on the next check.");
+            succeeded = false;
+        }
+        String before = data.lastDailyDate;
+        data.lastDailyDate = DailyStamp.stampAfterSuccess(before, todayStr, succeeded);
+        if (succeeded) save();
     }
 
     /** One full daily cycle — also the admin/RCON manual trigger. Riding schemes need no player input (§S0). */

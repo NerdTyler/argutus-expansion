@@ -36,10 +36,16 @@ import java.util.logging.Logger;
  * and says so in its log line — flagged in the build report as a
  * Phase 9 seam dependency.
  */
-public final class EspionageHook {
+public final class EspionageHook implements RetryableHook {
     private final Logger logger;
     private final FactionsHook factions;
-    private boolean npcsResolved, npcsOk;
+    // 1.0.1 (HIGH-1): transients never latch; only a genuine post-enable
+    // reflective signature failure hard-caches (see HookLatch). The latch
+    // tracks the NPCs-manager resolution; npcsOk keeps its 1.0.0 meaning
+    // (an access seam answered) for the tolerant per-seam reads.
+    private final HookLatch latch = new HookLatch();
+    private boolean absentWarned, notReadyWarned, managerNullWarned;
+    private boolean npcsOk;
     private Object npcsManager;
     private Method agentAccessMethod, effectiveAccessMethod, agentTurnedMethod, ciMethod, sweepMethod;
 
@@ -49,38 +55,75 @@ public final class EspionageHook {
     }
 
     private boolean resolveNpcs() {
-        if (npcsResolved) return npcsOk;
-        npcsResolved = true;
-        try {
-            Plugin plugin = Bukkit.getPluginManager().getPlugin("ArgutusNpcs");
-            if (plugin == null) {
-                logger.info("ArgutusNpcs not present - Schemes reads espionage access from ArgutusFactions only.");
-                return false;
+        if (latch.isConnected()) return npcsOk;
+        if (latch.isHardFailed()) return false;
+        Plugin plugin = Bukkit.getPluginManager().getPlugin("ArgutusNpcs");
+        if (plugin == null) {
+            latch.noteTransient();
+            if (!absentWarned) {
+                absentWarned = true;
+                logger.info("ArgutusNpcs not present (yet) - Schemes reads espionage access from ArgutusFactions only; will retry on next use.");
             }
-            try { npcsManager = plugin.getClass().getMethod("manager").invoke(plugin); }
-            catch (NoSuchMethodException e) {
-                var f = plugin.getClass().getDeclaredField("manager");
-                f.setAccessible(true);
-                npcsManager = f.get(plugin);
-            }
-            Class<?> mgr = npcsManager.getClass();
-            try { agentAccessMethod = mgr.getMethod("agentAccessLevel", UUID.class, UUID.class); } catch (NoSuchMethodException ignored) {}
-            try { effectiveAccessMethod = mgr.getMethod("effectiveAccessLevel", UUID.class, UUID.class); } catch (NoSuchMethodException ignored) {}
-            try { agentTurnedMethod = mgr.getMethod("agentTurned", UUID.class, UUID.class); } catch (NoSuchMethodException ignored) {}
-            try { ciMethod = mgr.getMethod("counterIntelligence", UUID.class); } catch (NoSuchMethodException ignored) {}
-            try { sweepMethod = mgr.getMethod("sweepFunding", UUID.class); } catch (NoSuchMethodException ignored) {}
-            npcsOk = agentAccessMethod != null || effectiveAccessMethod != null;
-            logger.info("ArgutusNpcs espionage seam " + (npcsOk ? "resolved (agentAccessLevel)" : "present but agentAccessLevel not exposed - Factions seam only")
-                    + "; doubleAgent=" + (agentTurnedMethod != null) + ", counterIntelligence=" + (ciMethod != null || sweepMethod != null) + ".");
-            return npcsOk;
-        } catch (ReflectiveOperationException | RuntimeException e) {
-            logger.warning("ArgutusNpcs espionage seam failed (" + e.getMessage() + ") - Factions seam only.");
-            npcsOk = false;
             return false;
         }
+        if (!plugin.isEnabled()) {
+            latch.noteTransient();
+            if (!notReadyWarned) {
+                notReadyWarned = true;
+                logger.info("ArgutusNpcs present but not enabled yet - espionage seam will retry.");
+            }
+            return false;
+        }
+        // Target is ENABLED. No manager accessor at all = genuine signature
+        // failure; an accessor that throws or yields null = enable race.
+        Object mgrObj;
+        try {
+            mgrObj = plugin.getClass().getMethod("manager").invoke(plugin);
+        } catch (NoSuchMethodException e) {
+            try {
+                var f = plugin.getClass().getDeclaredField("manager");
+                f.setAccessible(true);
+                mgrObj = f.get(plugin);
+            } catch (NoSuchFieldException e2) {
+                latch.hardFail();
+                logger.warning("ArgutusNpcs espionage seam HARD-FAILED (no manager() accessor or manager field: " + e2.getMessage()
+                        + ") - genuine reflective signature failure against the ENABLED plugin; cached, will NOT retry"
+                        + " (transient absences are never cached). Factions seam only.");
+                return false;
+            } catch (ReflectiveOperationException | RuntimeException e2) {
+                mgrObj = null;
+            }
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            mgrObj = null;
+        }
+        if (mgrObj == null) {
+            latch.noteTransient();
+            if (!managerNullWarned) {
+                managerNullWarned = true;
+                logger.info("ArgutusNpcs manager not ready yet (mid-enable) - espionage seam will retry.");
+            }
+            return false;
+        }
+        npcsManager = mgrObj;
+        Class<?> mgr = npcsManager.getClass();
+        try { agentAccessMethod = mgr.getMethod("agentAccessLevel", UUID.class, UUID.class); } catch (NoSuchMethodException ignored) {}
+        try { effectiveAccessMethod = mgr.getMethod("effectiveAccessLevel", UUID.class, UUID.class); } catch (NoSuchMethodException ignored) {}
+        try { agentTurnedMethod = mgr.getMethod("agentTurned", UUID.class, UUID.class); } catch (NoSuchMethodException ignored) {}
+        try { ciMethod = mgr.getMethod("counterIntelligence", UUID.class); } catch (NoSuchMethodException ignored) {}
+        try { sweepMethod = mgr.getMethod("sweepFunding", UUID.class); } catch (NoSuchMethodException ignored) {}
+        npcsOk = agentAccessMethod != null || effectiveAccessMethod != null;
+        latch.connect();
+        logger.info("ArgutusNpcs espionage seam " + (npcsOk ? "resolved (agentAccessLevel)" : "present but agentAccessLevel not exposed - Factions seam only")
+                + "; doubleAgent=" + (agentTurnedMethod != null) + ", counterIntelligence=" + (ciMethod != null || sweepMethod != null) + ".");
+        return npcsOk;
     }
 
     public boolean npcsAvailable() { return resolveNpcs(); }
+
+    @Override public String hookName() { return "ArgutusNpcs (espionage seam)"; }
+    @Override public boolean attemptConnect() { return npcsAvailable(); }
+    @Override public boolean isConnected() { return latch.isConnected(); }
+    @Override public boolean isHardFailed() { return latch.isHardFailed(); }
 
     /** Deeper-of-two §25.11 access of schemer inside target; NONE when no seam answers (caller applies the grant fallback). */
     public SchemeMath.Access accessLevel(UUID schemerFaction, UUID targetFaction) {

@@ -25,11 +25,19 @@ import java.util.logging.Logger;
  * pipe is present. Censure pressure accrues inside Faith's own
  * at-war/violated-tenet machinery (cited) — Letters only reports
  * the declaration's form via its public API.
+ *
+ * Audit 2026-11-28 HIGH-1: resolution follows the NPCs 1.4.2
+ * RetryableHook pattern — TRANSIENT outcomes (Faith absent / not yet
+ * enabled) are NEVER cached; only a genuine reflective signature
+ * failure against an ENABLED Faith (none of the §L7.5 surface
+ * methods present at all) hard-caches, with a distinguishing
+ * "HARD FAILURE (cached)" log line.
  */
-public final class FaithHook {
+public final class FaithHook implements RetryableHook {
 
     private final Logger logger;
     private boolean resolved, ok;
+    private boolean absentWarned, notReadyWarned;
     private Object faithPlugin;
     private Method honorsMethod, sanctionMethod, censureMethod;
 
@@ -37,24 +45,41 @@ public final class FaithHook {
 
     private boolean resolve() {
         if (resolved) return ok;
+        Plugin p = Bukkit.getPluginManager().getPlugin("ArgutusFaith");
+        if (p == null) {
+            if (!absentWarned) {
+                absentWarned = true;
+                logger.info("ArgutusFaith not present (yet) - L7.5 (doctrine honors open dealing) is inert for now; the hook will retry.");
+            }
+            return false;
+        }
+        if (!p.isEnabled()) {
+            if (!notReadyWarned) {
+                notReadyWarned = true;
+                logger.info("ArgutusFaith present but not enabled yet - Faith hook will retry.");
+            }
+            return false;
+        }
+        // Target is enabled: probe its (tolerant, optional) surface.
         resolved = true;
         try {
-            Plugin p = Bukkit.getPluginManager().getPlugin("ArgutusFaith");
-            if (p == null) {
-                logger.info("ArgutusFaith not present - L7.5 (doctrine honors open dealing) is inert.");
-                return false;
-            }
             faithPlugin = p;
             honorsMethod = find(p.getClass(), "honorsOpenDealing", UUID.class);
             sanctionMethod = find(p.getClass(), "sanctionAmount", UUID.class);
             if (sanctionMethod == null) sanctionMethod = find(p.getClass(), "faithSanctionAmount", UUID.class);
             censureMethod = find(p.getClass(), "censurePressure", UUID.class);
             ok = honorsMethod != null || censureMethod != null;
+            if (!ok) {
+                logger.warning("ArgutusFaith hook HARD FAILURE (cached): enabled ArgutusFaith exposes none of the L7.5 surface "
+                        + "(honorsOpenDealing / censurePressure) - L7.5 inert for this session.");
+                return false;
+            }
             logger.info("ArgutusFaith hooked - honorsOpenDealing=" + (honorsMethod != null)
                     + ", sanctionPipe=" + (sanctionMethod != null) + ", censurePressure=" + (censureMethod != null) + ".");
-            return ok;
+            return true;
         } catch (RuntimeException e) {
-            logger.warning("ArgutusFaith hook failed (" + e.getMessage() + ") - L7.5 inert.");
+            logger.warning("ArgutusFaith hook HARD FAILURE (cached): probing enabled ArgutusFaith failed ("
+                    + e.getMessage() + ") - L7.5 inert for this session.");
             ok = false;
             return false;
         }
@@ -65,6 +90,11 @@ public final class FaithHook {
     }
 
     public boolean available() { return resolve(); }
+
+    @Override public String hookName() { return "ArgutusFaith"; }
+    @Override public boolean attemptConnect() { return available(); }
+    @Override public boolean isConnected() { return resolved && ok; }
+    @Override public boolean isHardFailed() { return resolved && !ok; }
 
     /** §L7.5 predicate; false when Faith or the predicate is absent (the section is inert). */
     public boolean honorsOpenDealing(UUID factionId) {

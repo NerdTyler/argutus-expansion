@@ -867,3 +867,19 @@ match. Nothing in this section remains open.
   forge-monument (NPCs §30.2, type 7) priced "extremely
   extremely expensive" (Tyler's words), whose completion
   mints one artifact through A3.6.
+
+---
+
+## Changelog — 1.0.1 (2026-11-28 audit-fix sweep)
+
+Findings fixed (audit: `~/workspace/argutus-audit-2026-11-28.md`):
+HIGH-1 (all hooks converted to the NPCs 1.4.2 RetryableHook pattern —
+transients never latch, genuine post-enable signature failures
+hard-cache with a distinguishing log line, retry driver with a
+Factions late-connect callback), HIGH-3 (`catchUpDone` set only after
+the founding-regalia offers actually ran), MED-7 (daily watermark
+stamped only after the cycle body succeeds), MED-8 (store saves are
+temp-file + atomic rename), MED-14 (`today()` aligned to the
+America/Detroit 04:00 service day the scheduler uses, via
+`logic/DayBoundary`). No design number or mechanic changed. Full
+detail in BUILD_LOG.md.
