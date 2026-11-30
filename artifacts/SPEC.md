@@ -883,3 +883,563 @@ temp-file + atomic rename), MED-14 (`today()` aligned to the
 America/Detroit 04:00 service day the scheduler uses, via
 `logic/DayBoundary`). No design number or mechanic changed. Full
 detail in BUILD_LOG.md.
+
+---
+
+## Changelog — 1.0.2 (2026-11-29 interface-parity fix pass)
+
+Findings fixed (audit: `~/workspace/parity-audit-20261129.md`,
+Artifacts part V1–V11 — every player-facing function checked for
+a GUI leg, a text leg, and SAME data/same rules in both): V1
+(gift acceptance lived on the GIVER's hub page and the recipient
+was never recorded — pending gifts now record giver|recipient,
+acceptance renders on the recipient's Transfer page, the manager
+refuses giver self-accepts and third-party takes, and a failed
+acceptance no longer consumes the offer), V2 (ransom opening in
+the GUI was holder-direction-only at the default relation/price —
+a draft page now offers both directions, all three relations and
+a named price, and rightful owners get a "yours, held by others"
+section to open price-for-return offers), V3 (declineRansom had
+NO party check while acceptRansom did — one manager party test
+now gates both, and the text completer offers offer ids only to
+parties), V4 (text display/undisplay resolved points through an
+any-owner wildcard — resolution and completion are owner-scoped,
+and the manager itself refuses a point the player may not use;
+the A8.1 theft semantics for the artifact are unchanged), V5
+(every GUI browse list silently truncated at a hard slot cap —
+Registry/Mine/Commission/Transfer/Display/Rite now page over the
+full row list), V6 (the faction scope is bound-OR-custodied in
+both legs via one definition — GUI Mine showed custodied-only;
+the Registry gained the faith/RELIC scope toggle), V7 (the
+registry name filter exists in text too: /artifact list [scope]
+[fragment...], sharing the GUI's one filter test), V8 (the
+founding-regalia catch-up offer is announced by /artifact help,
+list and status, as the hub banner announces it), V9 (/artifact
+status carries the hub's world-state counts ungated — they were
+text-visible only inside admin status), V10 (the GUI artifact
+header now prints prestige weight and the ransom anchor, as
+printInfo does), V11 (tab completion: commission-post material
+names, rite cathedral names from Faith's registry — underscores
+read as spaces, the house convention — and giftaccept restored
+to plugin.yml usage). The shared party/scope/filter decisions
+live in logic/ParityRules so the suite can pin them. No design
+number or mechanic changed. Full detail in BUILD_LOG.md.
+
+## Changelog — 1.0.12 (2026-11-29, code-quality pass)
+
+Behaviour-preserving throughout: no design number, mechanic,
+command, permission, config key or persisted key changed. The
+pass buys legibility and removes measured waste on the render
+and reconciliation paths; every value every surface prints is
+computed exactly as before. ARCHITECTURE.md at the repo root
+is new — entry points, the manager map, the seams, where
+state lives.
+
+- **One figures pass per hub row.** A registry/Mine/Transfer
+  row used to evaluate the fame score FOUR times (band, score,
+  prestige weight and the ransom anchor each recomputed it
+  through fameBand) and rebuild the config maps NINE times
+  per row (seven of them config-section scans, the two class-
+  base maps rebuilt from scalar reads). The manager now
+  computes a row's four figures in one pass —
+  `displayFigures` over a single shared `fameScoreOf` — and
+  the five config-derived maps are parsed once and cached on
+  the manager (the plugin has no config-reload path; a
+  restart rebuilds the manager with the config, so a parse
+  cannot go stale inside an enable). Scalar cfg() reads stay
+  live. Measured floor on this VM: FameMath.score ≈ 1.05 µs
+  and one small map build ≈ 4.25 µs (without the
+  config-section scan the real builders also paid), so a
+  full 45-row page drops 180 score evaluations to 45 and
+  405 map builds to zero.
+- **Transfer page: one custody scan.** The HELD, ESCROW and
+  DISPLAYED/VAULTED row groups each walked custodyOf afresh
+  (a full registry scan + list apiece); they now bucket one
+  scan by state and render the same rows in the same order.
+- **Reconciliation: one inventory walk.** reconcile() ran
+  scanPlayer and then a second sightings loop over the same
+  slots — every bound slot paid two PDC reads and two byId
+  scans. The refresh is folded into the sightings walk;
+  scanPlayer remains the join-time entry.
+- **The relic seam skips its map.** relicFaithAt built the
+  display-point location map on every call; relicAtLocation
+  consults it only for DISPLAY custody, so the map is now
+  built only when some artifact actually rests at a display
+  point (null remains the data layer's pinned "no display
+  locations" input).
+- **The A8.1 classification has one home.** onPickup judged
+  theft with an inline condition that duplicated
+  ArtifactLogic.isTheft (including a redundant IN_TRANSIT
+  clause the custody test already implied); it now calls the
+  predicate, which is production-live rather than test-only.
+- **The ransom gate composes in code.** ransomAcceptRefused
+  used to re-derive the self-accept comparison inline; it now
+  composes ransomSelfAccept after its two fail-closed blank
+  checks. The gate's truth table is unchanged — blank
+  accepter refuses, blank opener refuses (fail CLOSED), else
+  the positive identification decides — and the Transfer
+  render still keys on this same composed gate (1.0.10's
+  invariant, untouched).
+- **Dead code removed, grep-proven.** ArtifactsManager.
+  todayString and ArtifactsData.boundTo had zero callers in
+  main, test and every sibling repo (todayString is also not
+  on the plugin class's documented reflective API). Left
+  alone, deliberately: the hook classes' unused seam methods
+  and the manager's hook accessors — hook classes are
+  reflective mirrors of the sibling APIs and their method
+  sets are the seam vocabulary; ArtifactsData.byId's linear
+  scans — artifact counts are small by design (one-of-one
+  items) and an index would need invalidation discipline
+  against the model's public mutable lists; the per-row
+  scalar cfg() reads — the suite's live-config convention,
+  and not the measured cost.
+- **Legibility.** Fully-qualified java.util.Set/HashSet and
+  ParityRules references in ArtifactsData and the hub's Mine
+  page became imports; the pagination furniture at 45/46/47,
+  hand-copied in renderPage and openProvenance, is one
+  pageControls helper (each page keeps its own indicator
+  wording); scanPlayer's javadoc no longer names a method
+  that does not exist (reconcileSightings → reconcile).
+
+No test touched: the refactors sit behind the existing pure
+surfaces, and the suites pin them as before — 69 per variant,
+all green, both variants. Full detail in BUILD_LOG.md.
+
+## Changelog — 1.0.11 (2026-11-29, shipped-code full-audit fix)
+
+The full audit of the shipped 1.0.10 code re-verified
+all 12 prior findings CLOSED and found three NEW
+SMALLs at the edges plus one uncounted nit; 1.0.11
+fixes exactly those four and nothing else. No design
+number or mechanic changed.
+
+- **N1 — the text leg of un-display gets its theft
+  confirm twin.** The GUI leg of S3 got its Undisplay
+  Confirm page in 1.0.8; the text leg still called
+  `undisplayArtifact` directly, so one command
+  committed the A8.1 theft act (STOLEN entry +
+  aggravated Justice case) with no warning anywhere.
+  Now, when the act would be a theft — judged exactly
+  as the manager judges it: the caller's own point, a
+  piece present, the caller not its rightful side —
+  the first `/artifact undisplay <point>` warns in the
+  GUI page's own words and arms; only the identical
+  repeat inside 60 seconds commits, judged by the pure
+  `ParityRules.undisplayRepeatConfirms`. The rightful
+  take-down stays one-step on both legs, and the usage
+  and help lines name the theft note.
+- **N2 — a ransom with payer == payee cannot be
+  opened.** The holder direction assigns payer =
+  rightful owner, payee = caller; when the caller is
+  custodian AND the rightful side (every unbound piece
+  they hold, any PERSON-bound piece they hold) the
+  keys coincide, the only party is the opener, and the
+  opener may never accept — the offer could stand
+  forever "awaiting the other side" when there is
+  none. `openRansom` now computes the direction before
+  minting the record and refuses the shape on the pure
+  `ParityRules.ransomSelfPriced`, with the reason
+  stated. No money could ever move wrongly; this is
+  state honesty at the open gate.
+- **N3 — Transfer direction lore fits the actual
+  viewer.** The row set is every offer the viewer is a
+  party to (PD-1), including a rightful-side officer
+  who is NEITHER payer nor payee; the binary render
+  ("You pay X" / "X pays you") named that officer as
+  the payee. The line is now computed by the pure
+  `ParityRules.transferDirection`: the viewer pays,
+  the viewer is paid, or two other keys settle. (The
+  text leg prints "payer → payee" neutrally and never
+  had the defect.)
+- **Nit — relogging now disarms the text rite, as
+  its comment always claimed.** The 1.0.9 arming doc
+  said "relogging disarms, exactly as the hub's chat
+  captures do", but ArtifactCommand was not a listener
+  and nothing cleared `riteArmed` on quit. The
+  command now implements Listener with an onQuit that
+  clears both arming maps (rite + the new undisplay
+  arm), registered in onEnable; the behaviour matches
+  the comment.
+
+New tests: ParityRulesTest +3 (self-priced ransom,
+transfer direction, undisplay repeat-to-confirm) —
+69 per variant, all green, both variants. Full
+detail in BUILD_LOG.md.
+
+## Changelog — 1.0.10 (2026-11-29, targeted-verification micro-fix)
+
+Targeted verification of 1.0.9 closed both tail items
+and flagged one cosmetic honesty defect at the render
+edge; 1.0.10 fixes exactly that and nothing else. No
+design number moved; the gate, the decline and every
+money path are untouched.
+
+**The Transfer row no longer invites an accept the
+gate will refuse.** The 1.0.9 fail-closed gate refuses
+every accept on an offer whose opener cannot be
+identified — but the GUI Transfer page still rendered
+"Click: accept (money + item move together)" on
+exactly those offers: a pre-stamp legacy offer derives
+a BLANK opener (`ParityRules.ransomOpenerKey` names
+nobody), the viewer's key never equals the blank, so
+the row fell through to the accept invitation for both
+parties, and the click was refused only in the manager.
+Now the row's accept line is keyed on the manager's
+own gate — `ParityRules.ransomAcceptRefused` over the
+same derived opener — so render and gate can never
+disagree: a blank-opener offer renders "This offer
+cannot be answered — who opened it is not recorded (a
+pre-stamp offer). Decline it and open a fresh one.",
+the viewer's own offer still renders as theirs to
+await, and the accept invitation appears only when the
+gate would let the click through. Decline
+(shift-click, free and final) is offered on every row
+as before.
+
+No new tests: the change is render-only, in the
+Bukkit-coupled hub layer the logic suite does not
+reach; the gate it keys on is the 1.0.9-pinned
+`ParityRules.ransomAcceptRefused`. 66 per variant, all
+green, both variants. Full detail in BUILD_LOG.md.
+
+## Changelog — 1.0.9 (2026-11-29, GUI-flow re-audit tail fix)
+
+The re-audit of the 1.0.8 fix build closed all ten
+original findings and found two NEW SMALLs at the edges;
+Tyler ruled (A) — fix the tail, then ship. 1.0.9 fixes
+exactly those two and nothing else. No design number
+moved; the rite's price reads from the same accessors
+before and after.
+
+**N2 — the ransom self-accept gate FAILS CLOSED.** The
+1.0.8 gate fired only on a POSITIVELY identified
+self-accept, so an offer carrying neither `openerKey`
+nor `openedBy` (opened before `openedBy` existed at
+all) derived a blank opener and stayed self-acceptable
+by either party. The reading, named: **an offer whose
+opener cannot be positively identified is unanswerable
+— it may be declined, never accepted.** The softer
+reading (presume the opener is the party who profits
+from an accept) was rejected on the facts: both sides
+profit in their own coin — the payee takes the price,
+the payer takes the item — and the two exploit shapes
+run through opposite parties (the holder who opened
+accepts and pockets a self-named price; the owner who
+opened at 1 coin accepts and takes the item), so
+presuming either party leaves the other shape open on
+exactly the offers whose opener is unknown.
+`acceptRansom` now enforces the pure composed gate
+`ParityRules.ransomAcceptRefused` — refused when the
+accepter IS the opener, and when the opener is blank —
+with a refusal sentence that names the way out: decline
+the legacy offer and open a fresh one; fresh offers are
+stamped at open. Decline is untouched, and identified
+offers answer exactly as in 1.0.8.
+
+**N1 — the text rite commits sighted, on a confirming
+repeat.** `/artifact rite` called `startRite` directly
+and quoted the price nowhere — a text-leg player
+learned the 2,500 + 4× netherite cost only from the
+result message, after consumption. The deliberate step,
+named: **repeat-to-confirm** — the text leg's own idiom
+(the shape Crown's text renounce uses), twin to the
+GUI's 1.0.8 confirm page. The first call prints the
+full price via `ritePriceLine()` — the accessors
+`startRite` charges through, one source — and ARMS the
+rite; only the identical repeat (same artifact, same
+cathedral) inside 60 seconds begins it. Any other rite
+command re-arms instead; relogging disarms. The usage
+and help lines quote the price and name the step. The
+pure decision is `ParityRules.riteRepeatConfirms`.
+
+New tests: ParityRulesTest +3 (the fail-closed gate on
+a both-fields-absent legacy offer, for both parties;
+identified offers still answer under the composed gate;
+the repeat-to-confirm matrix) — 66 per variant, all
+green, both variants. Full detail in BUILD_LOG.md.
+
+## Changelog — 1.0.8 (2026-11-29, GUI-flow fix wave)
+
+Tyler's GUI-flow audit of the shipped train code (a
+usability walk, not a parity pass: can a player actually
+walk the menus?) found 3 LARGE + 7 SMALL in this plugin;
+ruling B fixed all ten. No design number moved; the rite's
+price and the commission escrow read from the same config
+and quote code before and after.
+
+**L1 — the Rite of Preservation commits sighted, and
+confirmed.** The flow showed no number anywhere (hub lore
+said only "heavy consumed cost") and one click + a chat
+line consumed 2,500 + 4× NETHERITE_INGOT, the amounts
+first disclosed in the result message. Now: the hub lore
+and every Rite row print the full price via
+`ArtifactsManager.ritePriceLine()`; the row click opens a
+CONFIRM page (the Ransom Draft's shape) printing the
+price from the new named accessors (`riteCost` /
+`riteMaterial` / `riteMaterialCount` / `riteDays` —
+`startRite` charges through the same accessors, one
+source); the cathedral name lands in a draft; only the
+page's explicit Begin button calls `startRite`.
+
+**L2 — ransom self-accept closed in the manager.**
+`acceptRansom` gated only on party status, and the
+record's `openedBy` stamps only the DIRECTION — the
+opener's identity was recorded nowhere, so a holder
+could open at a self-named price and accept it in the
+same breath (charging the rightful owner's balance), or
+an owner open at 1 coin and accept (taking the item);
+the GUI rendered the self-accept button without a
+warning. Now: `openRansom` stamps `openerKey` on the
+record (persisted; pre-1.0.8 offers derive it from
+`openedBy` — HOLDER ⇒ payee, OWNER ⇒ payer — via the
+pure `ParityRules.ransomOpenerKey`), and `acceptRansom`
+refuses a positively identified self-accept
+(`ParityRules.ransomSelfAccept`) on BOTH legs, the
+mirror of the gift rule. The Transfer row for an offer
+the viewer opened renders "your offer — acceptance is
+the other side's act", with no accept invitation.
+Decline is unchanged (an opener declining is a
+withdrawal). Pinned in ParityRulesTest + the codec
+round-trip.
+
+**L3 — the founding-regalia banner delivers its
+promise.** The banner opened the generic Commission
+page, whose draft starts MASTERWORK; the class was
+changeable only by an undocumented `REGALIA:` chat
+prefix, so a banner-follower posted a full-price
+MASTERWORK (300) instead of the discounted REGALIA
+(150). Now: the banner starts a draft PRESET to REGALIA
+and quotes both prices in its lore; the draft's class
+is set by three GUI buttons (MASTERWORK / REGALIA /
+PRIZE) on the Commission page; the Post button shows
+the exact escrow via `ArtifactsManager.commissionQuote`
+(the single source `postCommission` charges), naming
+the founding discount when it applies. The chat prefix
+survives as a shortcut, disclosed at the material step.
+
+**S1** — Search (Registry) and Register-a-point
+(Display) moved off slot 49, the Back button's slot
+they silently overwrote; the Hub's self-pointing Back
+is removed. **S2** — Transfer, Commission, Registry
+(filtered-empty) and Display render guidance papers
+when empty, matching Mine/Rite. **S3** — un-display
+opens a confirm page that names the act: free removal
+for the rightful side, or THEFT (A8.1) spelled out —
+STOLEN entry + Justice case — before the click that
+commits it. **S4** — every chat capture arms through
+one pattern: the arming message names the prompt, the
+'cancel' word (which abandons the flow and reopens
+its page) and the 60-second expiry; an expired capture
+no longer consumes the chat line; quitting disarms.
+The Commission draft's waiting step is re-armable by
+click. **S5** — DELIVERED/CANCELLED commissions are
+shelved: rendered after the live rows, greyed and
+inert; taking your OWN commission is signposted as
+such. **S6** — Transfer gains ransom rows for the
+viewer's own DISPLAYED and VAULTED custody (the
+manager's open gate always admitted the custodian in
+any state; the GUI's doors were narrower). **S7** —
+Display wording knows the shared pagination: the
+selection is remembered across pages, a standing
+selection indicator renders on every page, and empty
+points say so.
+
+## Changelog — 1.0.7 (2026-11-29, full-audit fix wave)
+
+The full interface-parity audit of the final shipping code
+(Tyler's order: audit before ship; ruling B: fix all 79)
+found one NEW SMALL violation in this plugin — a GUI
+reachability gap on the ransom-open surface. It closes
+here; every 1.0.4–1.0.6 ransom guard is unchanged in
+behaviour.
+
+**FA-1 — the escrow custodian gets a Transfer opener
+row.** A ransom accepted while its receiver is offline
+settles into ESCROW custody under the receiver's key
+(`ArtifactsManager.acceptRansom`). The manager's open
+gate admits the custodian in any custody state — only
+DESTROYED is refused at the head of `openRansom` — and
+the text leg honours that, so the receiver could open a
+fresh offer by text. The Transfer page gave them no row:
+the `held:` rows render only for state HELD, and the
+`ransomfor:` rows require the custodian to be someone
+else — the exact complement of this case. The Transfer
+page now renders an opener row for ESCROW-state artifacts
+custodied by the viewer (`ArtifactHub.openTransfer`); its
+click (`escrow:` dispatch) opens the same ransom draft
+page as the `held:` shift-click, and the manager derives
+the recorded direction from the caller's actual role, as
+everywhere (`ParityRules.opensAsHolder`). Render
+reachability only — the manager rule does not change,
+and no design number or mechanic moved.
+
+Tests: 60 per variant, all green, both variants (the fix
+is GUI render code; the manager gate it exposes was
+already pinned by the N1-family tests). Full detail in
+BUILD_LOG.md.
+
+## Changelog — 1.0.6 (2026-11-29, pre-deploy audit fix wave)
+
+The pre-deploy audit of the final train code (Tyler's ruling
+B: fix all 56) found four NEW SMALL violations in this
+plugin — one ransom reachability gap and three text-parser
+validation gaps where the GUI's construction enforced a rule
+the shared manager path did not. All four close here; the
+1.0.4/1.0.5 ransom guards are byte-for-byte in behavior.
+
+**PD-1 — the browse set is the party set.** The Transfer
+rows and /artifact ransom list read a payer/payee-only data
+filter, so a rightful-side party (a faction officer on a
+faction-keyed offer) could accept or decline by text yet
+never saw the offer in their Transfer page. Both browse
+legs now read `ArtifactsManager.ransomOffersFor` — the
+OPEN offers the one party test (`isRansomParty`) admits —
+and the narrow data filter is deleted, so browse and act
+are the same set by construction. Display only; the
+accept/decline gate itself does not change.
+
+**PD-2 — commission class validated in the manager.**
+`postCommission` now refuses any class outside
+{MASTERWORK, REGALIA, PRIZE} (`ParityRules.isCommissionClass`)
+before escrow moves. The text leg used to pass any token
+through and delivery minted it — RELIC included, whose
+only legitimate mint is Faith canonization (A3.2). The
+class is normalised in the manager, so both legs store
+the same value for the same ask.
+
+**PD-3 — ransom price must be positive.** `openRansom`
+refuses a named price that is not > 0
+(`ParityRules.validNamedPrice`; null still names the
+anchor). A text-opened offer at 0 — or negative, which
+behaves as 0 — used to move the item for no money, since
+payKey treats ≤ 0 as success. The text leg also refuses a
+NON-numeric price with the reason instead of silently
+swallowing it (the GUI capture's words, both legs).
+
+**PD-4 — ransom relation must be priced.** `openRansom`
+refuses any relation outside the priced three
+{LAWFUL_CAPTOR, WAR_CAPTIVE, THIEF_FENCE}
+(`ParityRules.isPricedRelation`). An unknown token used
+to store verbatim and price at the default factor 1.0 —
+a pricing state the GUI cannot produce. The relation is
+normalised in the manager before it is stored or priced.
+
+New tests: ParityRulesTest +3 (commission class set with
+RELIC/TROPHY refused; priced-relation set; named price
+positive-or-absent, NaN refused) — 60 per variant, all
+green, both variants. No design number or mechanic
+changed; no locked number moved. Full detail in
+BUILD_LOG.md.
+
+## Changelog — 1.0.5 (2026-11-29, N1-family follow-on)
+
+The 1.0.4 build fixed the ransom-OPEN gate and reported one
+adjacent reader of the same unguarded term as observed but
+deliberately untouched: `isRansomParty` — the party test both
+`acceptRansom` and `declineRansom` gate on (and the text
+offer-list filter reads). It composed its rightful term from
+`isRightfulSide` unguarded, so on an UNBOUND artifact the
+A1.2 blank-owner rule handed ANY player a true rightful read
+and any player counted as a party to an EXISTING offer: a
+stranger could decline somebody else's negotiation dead, or
+accept it and intercept the exchange. Same defect class, same
+gate family as N1; under Tyler's standing "fix them all"
+order it closes in the same train rather than riding as a
+known hole.
+
+**The fix (the same guard, one composition wide):**
+`ArtifactsManager.isRansomParty` now composes its rightful
+term through `ParityRules.ransomRightful(...)` — the exact
+guard 1.0.4 built — via the new 5-arg
+`ParityRules.isRansomParty(player, payer, payee, rightful,
+ownerKey)`. For an unbound artifact the parties are only the
+parties the offer itself names: its payer and its payee (the
+recorded opener and the custodian, in whichever direction
+the offer runs). Accept, decline, and the offer-list filter
+all read the one manager test, so no leg keeps a second,
+unguarded copy. Bound artifacts compose byte-for-byte as
+1.0.4 shipped. The A1.2 rule itself is untouched everywhere
+it governs custody.
+
+New tests: ParityRulesTest +2 (the manager's party
+composition: unbound + stranger refused for accept/decline
+with the A1.2 true in hand, unbound + recorded opener
+allowed, unbound + custodian allowed, null owner = blank;
+bound party set unchanged) — 57 per variant, all green, both
+variants. No design number or mechanic changed. Full detail
+in BUILD_LOG.md.
+
+## Changelog — 1.0.4 (2026-11-29 parity closure-check fix)
+
+The targeted closure check of the 42 re-audit items closed 40,
+waived 1 by Tyler's recorded order (Bridge), and found ONE
+still open — in this plugin's own 1.0.3 N1 fix. The manager's
+ransom-open gate composed its rightful term from
+`isRightfulSide`, whose A1.2 blank-owner rule ("unbound
+masterwork: whoever holds it, holds it") returns true for ANY
+caller when the artifact is unbound. For bound artifacts the
+1.0.3 gate held; for an UNBOUND artifact any third party still
+counted as the rightful side, could open its ransom, and was
+stamped `openedBy "OWNER"` with themselves as payer/receiver —
+the original N1 act, surviving for the unbound class. The GUI
+hub's row predicate already required a non-blank owner; the
+manager gate omitted it, and the 1.0.3 tests pinned the pure
+predicate with a caller-supplied boolean, never the manager's
+composition.
+
+**The fix (one condition wide, in the manager):** the gate's
+rightful term is now `isRightfulSide(...) &&
+!rightfulOwnerKey(r).isBlank()` — composed in
+`ParityRules.canOpenRansom(player, custodian, rightful,
+ownerKey)` / `ransomRightful(...)`, which `openRansom` calls,
+so both legs inherit it. An unbound artifact's ransom can be
+opened only by its custodian. The A1.2 rule is untouched
+everywhere it legitimately governs custody (display,
+undisplay, pickup); observed but deliberately NOT changed:
+`isRansomParty` (accept/decline) also reads `isRightfulSide`
+— it is not a ransom-open and stays as shipped.
+
+New tests: ParityRulesTest +2 (the manager's composition:
+unbound + stranger refused even with the A1.2 true in hand,
+unbound + custodian allowed, null owner = blank; bound cases
+unchanged) — 55 per variant, all green, both variants. No
+design number or mechanic changed. Full detail in
+BUILD_LOG.md.
+
+## Changelog — 1.0.3 (2026-11-29 parity re-audit mop-up)
+
+The re-audit of the 1.0.2 fix build closed all 11 original
+violations and found 3 new ones, all SMALL; 1.0.3 fixes exactly
+those three and nothing else.
+
+- **N1 — ransom OPEN gate:** `openRansom` checked only that the
+  artifact was not DESTROYED, so the text leg let any third
+  party open a ransom offer on any artifact — an act the GUI
+  exposes only to the custodian (held rows) and the rightful
+  side (yours-held-by-others rows). The gate now lives in the
+  manager (`ParityRules.canOpenRansom`: caller is custodian or
+  `isRightfulSide`), so both legs — and any future caller —
+  inherit it. The recorded direction is likewise derived from
+  the caller's actual role (`ParityRules.opensAsHolder`): only
+  a custodian opens as HOLDER, a custodian who is not the
+  rightful side can only open as HOLDER, and a non-custodian
+  always opens as OWNER — `openedBy` is true by construction,
+  no longer stamped "OWNER" for a caller who was neither.
+- **N2 — provenance pagination:** the GUI provenance page was
+  the one list the 1.0.2 pagination pass missed — it rendered
+  from slot 9 to slot 54 and entries past the 45th were
+  unreachable, while `/artifact provenance` prints the whole
+  ledger. The ledger now pages newest-first at 36 entries under
+  the header, with the same Previous/Next + page-indicator
+  furniture as the other list pages; page turns re-open the
+  page for the artifact being read.
+- **N3 — commission browse fields:** the text commission list
+  omitted the material and the IN_PROGRESS days-left that the
+  GUI rows show — the two fields that decide whether taking a
+  commission is viable. The text list now prints both, from the
+  same record fields the GUI reads.
+
+New tests: ParityRulesTest +2 (ransom-open party gate, the
+recorded-direction matrix) — 53 per variant, all green, both
+variants. No design number or mechanic changed. Full detail in
+BUILD_LOG.md.

@@ -75,6 +75,10 @@ public final class ArgutusArtifacts extends JavaPlugin {
         ArtifactHub hub = new ArtifactHub(manager);
         getServer().getPluginManager().registerEvents(hub, this);
         ArtifactCommand cmd = new ArtifactCommand(hub, manager);
+        // 1.0.11: the command is a listener too — its quit handler
+        // disarms the text-leg rite/undisplay confirmations, the
+        // behaviour the rite arming's doc has claimed since 1.0.9.
+        getServer().getPluginManager().registerEvents(cmd, this);
         if (getCommand("artifact") != null) {
             getCommand("artifact").setExecutor(cmd);
             getCommand("artifact").setTabCompleter(cmd);

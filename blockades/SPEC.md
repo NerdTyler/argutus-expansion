@@ -825,3 +825,500 @@ NPCs 1.4.2 RetryableHook pattern — transients never latch, only
 genuine post-enable reflective failures hard-cache with a
 distinguishing log line). No locked design numbers changed.
 45/45 tests per variant. Staged only — NOT deployed.
+
+---
+
+## Changelog — 1.0.3 (2026-11-29, interface-parity sweep)
+
+Interface-parity audit `~/workspace/parity-audit-20261129.md`
+(Blockades part) violations V1–V8 fixed in 1.0.3 / 1.0.3-hybrid1
+(both variants, sources in sync). No locked design numbers changed;
+every fix is a surface gaining the leg it was missing, on the same
+manager calls and the same rules:
+
+- **V1 (reinforce GUI):** the REINFORCE button's dead-end stub is
+  now a real ship picker (the commit picker's twin) calling
+  `manager.reinforce` — same B10 gate, same B2.3 hull rule.
+- **V2 (decline GUI):** an incoming PENDING offer now opens a
+  detail screen with ACCEPT and DECLINE side by side, calling
+  `manager.declineOffer` — refusal is a GUI act, as R68's "free
+  act" always implied.
+- **V3 (buy-off targeting):** text buy-off is port-exact —
+  `/blockade buyoff <faction> <port> <amount>`, the record the GUI
+  offers against. The legacy 3-arg form resolves only when the
+  blockader closes exactly one of your ports; ambiguity is an
+  error naming the new syntax, never the last record in a list.
+- **V4 (coalition pooling, R69 — wired, per Tyler's "fix them
+  all"):** both surfaces could never pool (both hard-coded
+  `pooled=false`) and `withdrawContribution` had no caller. Now:
+  a commit opens as a pool from the GUI confirm screen's toggle
+  or the text trailing `pool` flag (part of the armed B3 bill);
+  a new `BlockadesManager.contribute` lets an ally in the SAME
+  war add its own berthed hulls to another ally's open pool
+  (B10 rank gate; pooling never crosses wars; upkeep splits by
+  hull under the existing cycle); `/blockade contribute` +
+  `/blockade withdraw` and the hub's Coalition pools panel
+  (list → detail → contribute picker / withdraw) are the two
+  legs, added to both parity lists (`ACTIONS`/`SUBCOMMANDS`).
+  War-level decisions stay the issuer's, per §B2.
+- **V5 (runner gate):** the factionless hub screen now renders
+  the RUN panel entry — neutrals may run (B9), and the GUI no
+  longer strands the exact operator class the runner rules
+  exist for.
+- **V6 (commit confirmation):** text commit is two-step on the
+  GUI's B3 rule: first invocation prints the full bill (ships,
+  crews, transit, upkeep/day, projected E — computed ONCE in
+  `BlockadesManager.commitBill`, which the GUI confirm screen
+  now also reads) and arms it for 5 minutes; only the identical
+  command with `confirm` appended executes.
+- **V7 (tab completion):** `run` completes port, cargo-value
+  suggestions and tier (and completes for factionless players);
+  `buyoff` completes port and amount; `contribute`/`withdraw`
+  complete their ports and hulls; the commit branch's exemption
+  from prefix filtering is removed.
+- **V8 (GUI truncation):** every hub list (ours, theirs, war /
+  port / ship pickers, offers, run targets, pools) pages at 45
+  with prev/next and a page indicator over the same query the
+  text lists iterate — nothing is silently hidden past slot 45.
+
+55/55 tests per variant (45 baseline + HubPagingTest 3,
+BuyoffTargetTest 4, PoolWiringTest 3; ParityTest now also holds
+the widened contribute/withdraw contract). Staged only — NOT
+deployed.
+
+---
+
+## Changelog — 1.0.4 (2026-11-29, parity re-audit mop-up)
+
+Re-audit `~/workspace/parity-reaudit-20261129.md` (Blockades part)
+verified all 9 original violations closed and filed 2 NEW small
+violations on the 1.0.3 build's own surfaces; both fixed in
+1.0.4 / 1.0.4-hybrid1 (both variants, sources in sync). No locked
+design numbers changed; the parity lists (`ACTIONS` /
+`SUBCOMMANDS`) are unchanged — contribute/withdraw gain an
+optional issuer argument, no new subcommands.
+
+- **N1 (pool identity):** contribute/withdraw presented a SPECIFIC
+  pool record but executed against its PORT — the manager
+  re-resolved by port (`poolAt` took the last open pool at the
+  port; `withdrawContribution` the first record the actor funded),
+  so with two pools closing one port under different wars (B2)
+  either act could hit the wrong war's pool. Now the record's
+  identity is threaded end to end: the manager's selectors are
+  set-valued (`poolsAt` / `contributionsAt`), the single-record
+  `poolAt` resolves only when unique, and record-exact
+  `contribute(actor, record, ships)` /
+  `withdrawContribution(actor, record)` overloads carry the act.
+  The hub's pool detail passes THE record on screen; the text legs
+  resolve a candidate set by port and, when several pools close
+  one port, require the issuer's name
+  (`/blockade contribute <port> [issuer] <ship...>`,
+  `/blockade withdraw <port> [issuer]`) — ambiguity refuses and
+  names the candidate issuers, exactly the V3 buy-off rule. The
+  port-addressed manager overloads keep the same contract for any
+  other caller: unique match or a named refusal, never a silent
+  first/last pick.
+- **N2 (paging state):** the V8 page index is keyed by player
+  only and carried across click-flow transitions (war → port →
+  ship pickers, pool detail → contribute picker, detail →
+  reinforce picker), so a chained picker could open on page 2+
+  after a >45-entry list. `BlockadesHub.keepsPage` now names the
+  only actions that carry the index — paging itself and the ship
+  toggles that re-render the picker being paged; every other
+  action is a flow transition and resets to the first page.
+  In-panel paging is untouched, and nothing was ever hidden or
+  unreachable (the V8 substance stays closed).
+
+64/64 tests per variant (55 from 1.0.3 + PoolWiringTest 3
+multi-pool selector pins, PoolTargetTest 5 text-resolution pins,
+HubPagingTest 1 page-reset pin). Staged only — NOT deployed.
+
+## Changelog — 1.0.5 (2026-11-29, pre-deploy parity fix wave)
+
+Pre-deploy audit `~/workspace/parity-predeploy-20261129.md`
+(Blockades part) verified all 9 original violations and both
+1.0.4 re-audit items closed, and filed 3 NEW small violations —
+one of them (PD-3) inside the 1.0.4 mop-up's own new text code.
+All three fixed in 1.0.5 / 1.0.5-hybrid1 (both variants, sources
+in sync). No locked design numbers changed; the parity lists
+(`ACTIONS` / `SUBCOMMANDS`) are unchanged — break gains an
+optional blockader argument, no new subcommands.
+
+- **PD-1 (break identity):** BREAK presented a SPECIFIC record
+  (the hub's theirs-detail, the text leg's own scan) but executed
+  against its PORT — both legs and the manager resolved by port,
+  last match wins, so with two fleets closing one port under
+  different wars (B2) BREAK could break the wrong war's fleet:
+  the N1 shape on the one record-presenting surface 1.0.4 did
+  not touch. Now the record's identity is threaded end to end,
+  exactly as N1 did for pools: record-exact
+  `breakBlockade(actor, record, ...)` carries the act (the
+  record must be open and close one of the actor's own ports);
+  the hub passes THE record on screen; the text leg resolves a
+  candidate set by port (`/blockade break <port> [blockader]`) —
+  a bare port must be unambiguous, the blockader's name picks
+  the record, ambiguity refuses and names the candidates, and
+  the blockader position completes those names. The manager's
+  selectors are set-valued (`blockadesAt`), the single-record
+  `blockadeAt` resolves only when unique, and the
+  port-addressed overload keeps the same contract for any other
+  caller: unique match or a named refusal.
+- **PD-2 (usage string):** `plugin.yml`'s usage omitted the two
+  R69 player subcommands (`contribute`, `withdraw`) that
+  in-command help and tab completion already covered. The usage
+  string now lists all ten subcommands plus help and admin.
+- **PD-3 (withdraw silent drop):** the 1.0.4 text withdraw read
+  its optional issuer token with `byName` and, when the token
+  matched NO faction at all, silently proceeded as if no issuer
+  had been named — a single-candidate set then executed despite
+  the player's explicit (typo'd) argument. Now a named issuer
+  resolves through `pickNamedTarget`: a name resolving to no
+  faction refuses and names the candidate pools; an omitted
+  issuer keeps the unique-match path (and ambiguity without a
+  name still refuses naming the pools). Break's blockader
+  argument follows the same rule.
+
+70/70 tests per variant (64 from 1.0.4 + BreakWiringTest 3
+manager-selector pins, BreakTargetTest 3 text-resolution pins
+including the PD-3 no-fall-through pin). Staged only — NOT
+deployed.
+
+## Changelog — 1.0.6 (2026-11-29, full-audit fix wave — Tyler's ruling B: fix ALL)
+
+The fresh full parity audit of the 1.0.5 shipping tree (622 surfaces
+across the suite; Blockades: 15 surfaces, 7 clean) found six SMALL
+violations in this plugin. All six fixed in 1.0.6 / 1.0.6-hybrid1
+(both variants, sources byte-identical except plugin.yml version/API
+lines, as always):
+
+- **FA-V1 (record-exact port names — the sharp one):** PD-1 made
+  `break` record-exact in 1.0.5, but four text paths still resolved a
+  typed port NAME by iteration — `run` took the LAST match,
+  `reinforce`/`recall` the FIRST (via `findOurs`), `buyoff` with a
+  port argument the LAST (`pickBuyoffTarget`), and `commit`'s
+  `portByName` the FIRST within the target's ports. Port names are
+  per-faction records with no uniqueness rule, so every one of those
+  could act on the wrong record. Now all five resolve candidate sets
+  (`portCandidates`, `oursCandidates`, `runTargetPortIds`): an exact
+  port id is record-exact; a unique match proceeds; a name matching
+  several records REFUSES and names the candidates.
+  `reinforce`/`recall` accept an optional target-faction name that
+  picks the record (the N1 issuer pattern `contribute` already uses;
+  a typed name resolving to no faction refuses, per PD-3). `run`
+  resolves the PORT — several fleets closing one port are one target,
+  several ports sharing a name refuse. `findOurs` survives only on
+  the admin-lift operator path (in-addition RCON surface, B11).
+- **FA-V2 (read panels get text twins):** the coalition pools panel
+  and the run-target panel were GUI-only reads. `/blockade list`
+  now prints both sections — pools with pooled hulls, contributor
+  counts and whether our hulls are in (the exact `poolsFor` query,
+  mirrored as `poolPanelFor`), and every blockaded port with its
+  live effectiveness. NAMED CHOICE: the twins ride the existing
+  `list` subcommand rather than new subcommands — the hub reaches
+  both panels as views under the same read family, and the parity
+  set (ACTIONS == SUBCOMMANDS) is unchanged. A factionless reader
+  gets the run-target section (open to neutrals, B9) with the
+  war-state note, mirroring the factionless hub.
+- **FA-V3 (run tier optionality):** text required `<tier>`; the
+  GUI chat capture accepts cargo alone and defaults tier to 1.
+  NAMED DIRECTION: the GUI's accepted shape wins — text now takes
+  `/blockade run <port> <cargoValue> [tier]`, tier defaulting to 1,
+  one manager call either way.
+- **FA-V4 (one shared list field set):** text `list` now prints the
+  TRANSIT arrival day the GUI prints ("arrives day N"). Offers: the
+  text list already printed offer id + target port; the GUI offers
+  list now carries both in lore and the offer detail prints the
+  offer id — id, port, parties, amount, status and expiry are the
+  same field set on both legs.
+- **FA-V5 (admin completion gate):** first-level completion offered
+  `admin` only to `argutusblockades.admin` holders, but the deeper
+  admin completion (status/lift/cycle, faction and port names) ran
+  for anyone who typed the word. The completer now returns nothing
+  for the admin branch without the permission — completion no
+  longer offers what the executor refuses.
+- **FA-V6 (commit flag positions):** ship-position completion
+  offered `confirm` and `pool` at every position ≥4, but the parser
+  honours them only as TRAILING flags; a flag completed into a
+  middle ship slot parsed as a ship name and the commit failed
+  resolution. Completion now offers the flags only once at least
+  one ship token is already in place (args ≥ 5) — exactly where
+  the parser reads them.
+
+77/77 tests per variant (70 from 1.0.5 + PortNameResolutionTest 7
+pins: commit-port id collapse and shared-name candidates,
+ours-candidate collection and faction disambiguation, run targets
+as ports-not-records with closed records skipped, buyoff shared-name
+ambiguity with exact-id resolution). Staged only — NOT deployed.
+
+## Changelog — 1.0.7 (2026-11-29, re-audit 2 tail fix — Tyler's ruling A: fix the tail, then ship)
+
+The re-audit of the 1.0.6 fix wave closed V2–V6 but left FA-V1
+PARTIAL plus one NEW SMALL of the same class. The 1.0.6 candidate
+sets were right, but the NAMED picks still disambiguated on the
+faction axis only: `pickOursTarget` returned the FIRST candidate
+whose target faction matched, and `pickPoolTarget`/`pickNamedTarget`
+the first whose blockader/issuer matched. Port names carry no
+per-faction uniqueness — the premise of V1 itself — so when ONE
+faction holds two same-named ports and both are blockaded, the
+name+faction form silently took the first record: `reinforce` and
+`recall` on the target-faction axis (the V1 partial), and `break`,
+`contribute` and `withdraw` on the blockader/issuer axis (NEW-1).
+
+Fixed in 1.0.7 / 1.0.7-hybrid1 (both variants, sources
+byte-identical except plugin.yml version/API lines, as always):
+
+- **One port-axis rule on every named-form picker:** after the
+  existing faction-axis disambiguation, a pick resolves only when
+  its axis matches span ONE distinct port id (`distinctPortIds`
+  over `oursAxisMatches` / `poolAxisMatches`). Several ports
+  refuse, and the caller names each candidate port WITH ITS ID —
+  the refusal shape `commit` and `run` already used ("… by port
+  id: Harbor (harbor-1), Harbor (harbor-2)"). All five named forms
+  covered: reinforce, recall, break, contribute, withdraw.
+- **Re-checked clean:** `commit` (candidate set itself refuses,
+  naming name+id), `run` (distinct port ids, refuses naming each)
+  and `buyoff` (exact-id wins, shared name refuses naming the
+  matches) had no residual — the port axis was already their only
+  axis. Bare-name and port-id forms are byte-identical in
+  behaviour; `findOurs` still serves only the admin-lift path.
+
+81/81 tests per variant (77 from 1.0.6 + 4 new pins:
+PortNameResolutionTest same-faction two-port refusal for
+reinforce/recall, PoolTargetTest one-issuer two-port refusals for
+contribute and withdraw, BreakTargetTest one-blockader two-port
+refusal for break — each with the port-id collapse resolving
+exactly). Staged only — NOT deployed.
+
+## Changelog — 1.0.8 (2026-11-29, GUI-flow fix wave — Tyler's ruling B: fix all 151)
+
+The GUI-flow audit walked the shipped 1.0.7 hub menu by menu and
+found the spine (commit: war → port → ships → full B3 bill →
+confirm) exemplary — and the three OTHER commitment doors beneath
+that standard: break, buy-off and run each committed on a single
+click or a raw chat line with nothing shown first, against the
+plugin's own B3 principle that no commitment is ever a surprise.
+Fixed in 1.0.8 / 1.0.8-hybrid1 (both variants, sources
+byte-identical except plugin.yml version/API lines, as always):
+
+- **L1 — BREAK gets the B3 treatment.** Theirs-detail's BREAK no
+  longer dispatches from the list click. It opens a stakes screen
+  naming every hull committed (ALL berthed armed hulls, as the
+  manager call has always sailed), stating that resolution is
+  INSTANT combat (B8.1) with no sailing and no recall, and quoting
+  the outcome range across the fogged fleet band (B11) — best and
+  worst over the band's ±40% ends via `breakOutcomeBand`, never
+  the exact enemy count the fog withholds. Only CONFIRM dispatches,
+  through the same record-exact manager call; the presence
+  expression execution sails with is the one the screen quotes
+  (`leaderSails`, shared). With no berthed fleet the confirm is
+  replaced by the explanation.
+- **L2 — Chat capture is disarmed (the wave CHAT-CAPTURE
+  pattern).** Buy-off and run entries are now visibly ARMED: the
+  arming message names the state, the 60-second expiry
+  (`INPUT_TTL_MILLIS`) and the CANCEL word. An expired entry eats
+  nothing — the message is ordinary chat. CANCEL returns the
+  player to the GUI they armed from. A quit clears the entry and
+  any unconfirmed draft: nothing armed survives a relog. And the
+  chat line itself commits NOTHING: a valid amount lands on a
+  CONFIRM screen (below) instead of executing.
+- **L2 — Confirm screens for buy-off and run.** The buy-off
+  confirm shows the amount, the blockader, the treasury balance
+  (with a cannot-cover warning), what acceptance moves, the
+  immunity window, the offer's standing life, and the retract
+  door — CONFIRM sends, Back sends nothing. The run confirm shows
+  cargo, tier, the EXACT B7 interception chance the roll uses,
+  the premium a clean run pays, and the full caught stakes
+  (seizure, impound, POW custody, smuggling case) — CONFIRM
+  resolves, Back risks nothing. A fumbled entry reopens the
+  panel it came from with the error, instead of stranding the
+  player in chat.
+- **L3 — The runner's words match its mechanics.** Hub, panel
+  and help text no longer promise sailing: a run is ONE
+  interception roll, resolved the moment it is confirmed, and
+  every surface says so before commitment. Mechanics unchanged
+  (R72 as designed) — the framing was the defect. **Named: the
+  honest-stakes-screen reading was chosen; no sailing gameplay
+  was built.**
+- **S6 — Outgoing offers can be retracted.** New manager act
+  `retractOffer`: offerer-only, B10 rank-gated like accept/
+  decline, PENDING-only (an expired offer first settles to
+  EXPIRED, the lazy settlement accept performs). Offers are
+  never escrowed, so a retract moves no money. `OfferState`
+  gains RETRACTED, settled like ACCEPTED/DECLINED (never
+  acceptable, never rewritten by expiry). **Named: retract rides
+  the existing `offers` function on BOTH legs** — GUI outgoing
+  rows open a detail carrying RETRACT beside the incoming
+  detail's ACCEPT/DECLINE, text is `/blockade offers retract
+  <id>` — so the ACTIONS/SUBCOMMANDS parity set is unchanged.
+- **S1 — Ship pickers gain Back** (slot 48, beside the proceed
+  button; 45/47/53 stay the page bar): commit-ships returns to
+  the port picker, reinforce-ships to the blockade detail,
+  contribute-ships to the pool detail.
+- **S2 — Detail Back returns to its list**: ours detail → ours,
+  theirs detail → theirs (offer/pool details already did this).
+- **S3 — Ours/theirs empty states**: an explanatory item where
+  the blank grid was, matching every other panel.
+- **S4 — No bill for an empty fleet**: the three proceed buttons
+  render greyed and inert ("Pick at least one hull first") at
+  zero picks, and `openConfirm` itself refuses an empty
+  selection however reached.
+- **S5 — The commit confirm's exit returns into the flow**: it
+  is now "Back to ships" and says the war, port and ship picks
+  are kept — because they are.
+
+89/89 tests per variant (81 from 1.0.7 + 8 new pins: FlowFixTest
+7 — cancel-word shape, expiry boundary, the break odds band
+across overwhelming/hopeless/straddling/empty fleets — and
+BuyoffTest's retractability pin, with RETRACTED added to the
+settled-states pin). Staged only — NOT deployed.
+
+## Changelog — 1.0.9 (2026-11-29, GUI-flow re-audit tail — Tyler's ruling A: fix the tail, then ship)
+
+The fresh re-audit of the 1.0.8 code closed all 9 original
+findings and found 2 SMALL defects the new surfaces themselves
+introduced — both feedback gaps, neither touching money, ships,
+or state. Fixed in 1.0.9 / 1.0.9-hybrid1 (both variants, sources
+byte-identical except plugin.yml version/API lines, as always):
+
+- **NEW-1 — The break stakes screen names the B10 gate.** The
+  theirs-detail BREAK button and the stakes screen rendered for
+  every faction member and quoted outcomes unconditionally, but
+  `breakBlockade` refuses anyone without command rank — a
+  non-officer walked detail → stakes → CONFIRM and only then
+  learned it. The stakes screen's header now carries
+  `BREAK_GATE_LORE` ("Dispatch (B10): only your leader or a
+  command-rank officer may confirm a break."), rendered in both
+  branches of the screen, fleet or no fleet. The manager's
+  refusal is unchanged — the screen now says beforehand what
+  the refusal used to say afterwards.
+- **NEW-2 — An armed buy-off whose record closes mid-window
+  speaks.** In `onChat`'s buy-off branch, a record closed
+  between arming and typing (lifted, broken, bought off by a
+  factionmate) returned in silence — the line was already eaten
+  from chat, no message, no panel. The branch now judges the
+  target through `buyoffTargetGone` (absent OR no longer open)
+  and, when gone, messages "That blockade is gone - no offer
+  sent." and reopens the theirs panel — the same courtesy the
+  run branch already gave its closed-port race.
+
+91/91 tests per variant (89 from 1.0.8 + 2 new FlowFixTest
+pins: the gate lore names leader / command-rank officer / B10;
+`buyoffTargetGone` covers absent, CLOSED, ACTIVE and TRANSIT
+records). Staged only — NOT deployed.
+
+## Changelog — 1.0.10 (2026-11-29, shipped-code audit fix — fix all 40)
+
+The fresh full audit of the shipped 1.0.9 code re-verified all
+11 prior findings CLOSED and found 2 new SMALL defects, both
+fixed in 1.0.10 / 1.0.10-hybrid1 (both variants, sources
+byte-identical except plugin.yml version/API lines, as always):
+
+- **NEW-1 — Non-finite amounts pass the positivity gate.**
+  `Double.parseDouble` accepts "NaN" and "Infinity", and NaN
+  slips past both `amount <= 0` and `balance < amount` (both
+  comparisons are false for NaN), so a NaN buy-off offer could
+  be created and persisted, and `premiumPayout` propagated NaN
+  (`Math.max(0, NaN)` is NaN) into a run's treasury draw. The
+  fix is one shared rule at the layer both legs funnel through:
+  `BlockadeMath.amountSane` (finite AND positive), judged in
+  the manager at `offerBuyoff` (replacing the bare `<= 0`
+  check), at `resolveRun` (refused before any run record is
+  written), and at `acceptOffer` — so an offer persisted by a
+  pre-1.0.10 build carrying an unreal amount can never reach
+  the transfer. The settlement lift's informational indemnity
+  is sanitized the same way for its gazette line (it moves no
+  money; Factions settles it). All four parse sites (hub chat
+  buy-off/run, text buy-off/run) judge by the same rule up
+  front, which also closes the carried secondary point: a
+  non-positive buy-off amount typed in chat no longer renders
+  a live CONFIRM screen — the refusal comes at entry, not only
+  at send.
+- **NEW-2 — Stale-row navigation clicks silently no-op.** The
+  row doors `detail:` / `theirdetail:` / `pooldetail:` /
+  `breakconfirm:` resolved the record by id and returned in
+  silence when it was gone. Closed records persist in the
+  store, so the doors now judge through `recordGone` (absent
+  OR no longer open — the one judgement, which
+  `buyoffTargetGone` now delegates to) and, when gone, speak
+  ("That blockade is gone.") and hand back the parent list
+  (ours / theirs / pools / theirs) — the courtesy the 1.0.9
+  buy-off race fix established, extended to navigation.
+
+96/96 tests per variant (91 from 1.0.9 + 5 new pins:
+BlockadeMathTest's sane / non-positive / non-finite amount
+sets, FlowFixTest's `recordGone` coverage and the
+buyoff/navigation shared-judgement pin). Staged only — NOT
+deployed.
+
+## Changelog — 1.0.11 (2026-11-29, code-quality pass — behaviour-preserving)
+
+Tyler's order: "optimize the code and make it legible for agents
+and humans." No design number moved, no semantics changed, no
+surface changed; commands, permissions, config keys and
+persisted data keys are frozen. Both variants, sources
+byte-identical except plugin.yml version/API lines, as always.
+
+Optimized (measured, scratch benchmarks against the shipped
+patterns - not estimates):
+
+- **Daily grievance no longer re-scans all run history per
+  pair.** `dailyGrievance` tested every (record x neutral) pair
+  against the ENTIRE runs list, which is never pruned - cost
+  grew with total server history. Today's caught runner keys
+  are now collected once per cycle and the pairs test only
+  those. The per-pair predicate is byte-for-byte the shipped
+  one (same day/caught/substring test, same outcomes). At
+  20,000 historical runs / 30 records / 10 neutrals the scan
+  step measured ~393 ms before, ~14 ms after, identical
+  results.
+- **NPCs hook manager calls are cached.** `NpcsHook
+  .callManager` ran `Class.getMethods()` - a fresh full
+  method array - on every call (~30 us measured vs ~0.3 us
+  for a map hit), and hub renders plus the daily cycle make
+  dozens of calls. Resolved methods are now cached by name +
+  arity + argument runtime types; resolution semantics are
+  unchanged (first name+arity match, invoke failure reads as
+  null, unresolved names are NOT cached so a late-enabling
+  sibling still resolves).
+- **Hub renders stop repeating per-row scans.** The THEIRS
+  panel computes a port's choked capacity once per render
+  (was: once per row, each re-scanning the port's blockades);
+  the reinforce/contribute pickers collect the record's
+  committed ship ids into one set per render (was: a stream
+  scan per berthed row). The manager's commit family resolves
+  requested hulls through one by-id index with first-match /
+  first-occurrence-wins semantics identical to the nested
+  loops they replaced.
+
+Legibility:
+
+- `BlockadeRecord.onStation()` names the ACTIVE-or-DECAYING
+  state pair that effectiveness (B4) and grievance (B9) judge
+  by; both call sites use it (pinned by BlockadeRecordTest).
+- Fully-qualified inline references removed where the import
+  already exists (HookLatch x3, BlockadeMath x2, ZonedDateTime,
+  java.nio.file.Path x2); `resolveRun` computes the
+  premium-claimable verdict once instead of twice.
+- One dead line removed: a second `if (!r.open()) continue;`
+  in the daily upkeep loop, unreachable behind the identical
+  guard above it.
+- `VaultHook`'s class header described Justice's fines and
+  bail - a copy-paste from that plugin. It now describes what
+  this hook actually serves (the R72 runner premium). The
+  plugin class header no longer carries a stale version
+  number.
+- ARCHITECTURE.md added at the repo root (entry points,
+  manager map, seams, state homes).
+
+Deliberately left alone: `BlockadeData.openUnderWar` (no
+production caller, but a member of the data layer's symmetric
+lookup family and pinned by the codec test);
+`BlockadeMath.pooledShipCount` and `belligerentGrievance`
+(test-only, but they ARE the SPEC pins for the R69 pooling
+worked example and the B9 belligerent invariant);
+`BlockadeMath.amountSane` remains the ONE amount-sanity rule
+at the manager gates - not forked, not moved.
+
+98/98 tests per variant (96 from 1.0.10 + 2 new
+BlockadeRecordTest pins for the onStation truth table). No
+existing test touched. Staged only — NOT deployed.

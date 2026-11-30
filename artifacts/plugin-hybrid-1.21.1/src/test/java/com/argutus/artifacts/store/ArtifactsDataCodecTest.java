@@ -40,6 +40,7 @@ class ArtifactsDataCodecTest {
         d.commissions.add(c);
         RansomOfferRec o = new RansomOfferRec();
         o.id = "ran-1"; o.artifactId = d.artifacts.get(0).id; o.price = 750; o.relation = "WAR_CAPTIVE";
+        o.openedBy = "OWNER"; o.openerKey = "opener-7";
         d.ransoms.add(o);
         DisplayPointRec pt = new DisplayPointRec();
         pt.id = "point-1"; pt.label = "Hall of Argutus"; pt.ownerKey = "f1"; pt.world = "world"; pt.x = 1; pt.y = 64; pt.z = -3;
@@ -62,6 +63,7 @@ class ArtifactsDataCodecTest {
         assertEquals(1, back.commissions.size());
         assertEquals(2, back.commissions.get(0).daysLeft);
         assertEquals(750.0, back.ransoms.get(0).price, 0.001);
+        assertEquals("opener-7", back.ransoms.get(0).openerKey, "the 1.0.8 opener stamp round-trips");
         assertEquals("Hall of Argutus", back.displayPoints.get(0).label);
         assertEquals("f2|12345", back.possession.get(r.id));
         assertEquals("heir-1", back.inheritancePending.get(r.id));
@@ -70,6 +72,19 @@ class ArtifactsDataCodecTest {
         assertEquals(r.id, back.resolve("Sword of the Founding").id);
         assertEquals(r.id, back.resolve("sword of").id, "unique prefix resolves");
         assertNull(back.resolve(""), "blank resolves to nothing");
+    }
+
+    @Test void legacyRansomWithoutOpenerStampDecodesBlank() {
+        // An offer persisted before 1.0.8 has no openerKey in its map:
+        // it must decode to blank (the manager then derives the opener
+        // from openedBy) — never to a guessed identity.
+        RansomOfferRec o = new RansomOfferRec();
+        o.id = "ran-old"; o.artifactId = "a1"; o.openedBy = "HOLDER"; o.payerKey = "owner-9"; o.payeeKey = "holder-1";
+        java.util.Map<String, Object> m = o.toMap();
+        m.remove("openerKey");
+        RansomOfferRec back = RansomOfferRec.fromMap(m);
+        assertEquals("", back.openerKey);
+        assertEquals("HOLDER", back.openedBy, "the direction survives — it is what the derivation reads");
     }
 
     @Test void provenanceIsAppendOnly() {

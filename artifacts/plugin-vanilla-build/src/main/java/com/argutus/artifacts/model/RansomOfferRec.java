@@ -21,6 +21,18 @@ public final class RansomOfferRec {
     public String id;
     public String artifactId = "";
     public String openedBy = "";       // "HOLDER" | "OWNER"
+    /**
+     * The player key that OPENED the offer (1.0.8, GUI-flow fix
+     * L2). openedBy records only the DIRECTION; before 1.0.8 the
+     * opener's identity was recorded nowhere, so nothing stopped
+     * the opener accepting their own offer. Blank on offers opened
+     * before 1.0.8 — the opener is then derived from openedBy
+     * (ParityRules.ransomOpenerKey). An offer with BOTH blank
+     * (opened before openedBy existed at all) has an
+     * unidentifiable opener and is unanswerable since 1.0.9:
+     * the accept gate fails closed on it (decline still works).
+     */
+    public String openerKey = "";
     public String payerKey = "";
     public String payerName = "";
     public String payeeKey = "";
@@ -38,6 +50,7 @@ public final class RansomOfferRec {
         m.put("id", id);
         m.put("artifactId", artifactId);
         m.put("openedBy", openedBy);
+        m.put("openerKey", openerKey);
         m.put("payerKey", payerKey);
         m.put("payerName", payerName);
         m.put("payeeKey", payeeKey);
@@ -56,6 +69,7 @@ public final class RansomOfferRec {
         r.id = String.valueOf(m.get("id"));
         r.artifactId = ArtifactRec.str(m.get("artifactId"), "");
         r.openedBy = ArtifactRec.str(m.get("openedBy"), "");
+        r.openerKey = ArtifactRec.str(m.get("openerKey"), "");
         r.payerKey = ArtifactRec.str(m.get("payerKey"), "");
         r.payerName = ArtifactRec.str(m.get("payerName"), "");
         r.payeeKey = ArtifactRec.str(m.get("payeeKey"), "");

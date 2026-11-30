@@ -10,6 +10,7 @@ import com.argutus.artifacts.hook.NpcsHook;
 import com.argutus.artifacts.hook.VaultHook;
 import com.argutus.artifacts.logic.ArtifactLogic;
 import com.argutus.artifacts.logic.DayBoundary;
+import com.argutus.artifacts.logic.ParityRules;
 import com.argutus.artifacts.logic.FameMath;
 import com.argutus.artifacts.logic.PrestigeMath;
 import com.argutus.artifacts.logic.RansomMath;
@@ -85,7 +86,9 @@ public final class ArtifactsManager {
     // Transient (never persisted): pending player-to-player gifts awaiting the
     // recipient's confirmation (A7.1), and dropped-item first-despawn shields
     // (A9.1's extended window: artifactId -> drop time millis).
-    private final Map<String, String> pendingGifts = new HashMap<>(); // artifactId -> giver player uuid
+    // artifactId -> ParityRules gift record "giverKey|recipientKey" — the
+    // recipient is recorded so acceptance can be gated to them (1.0.2, V1).
+    private final Map<String, String> pendingGifts = new HashMap<>();
     private final Map<String, Long> dropShield = new HashMap<>();
 
     public ArtifactsManager(JavaPlugin plugin, FactionsHook factions, NpcsHook npcs, FaithHook faith,
@@ -150,9 +153,6 @@ public final class ArtifactsManager {
 
     public static long today() { return DayBoundary.epochDayNow(dayZone, dayReset); }
 
-    /** The service-date string the daily watermark is stamped with. */
-    public static String todayString(ZonedDateTime now) { return DayBoundary.serviceDate(now, dayReset).toString(); }
-
     private double cfg(String path, double def) { return plugin.getConfig().getDouble(path, def); }
     private int cfgI(String path, int def) { return plugin.getConfig().getInt(path, def); }
     private String cfgS(String path, String def) { return plugin.getConfig().getString(path, def); }
@@ -166,73 +166,127 @@ public final class ArtifactsManager {
     // Config-derived math inputs (A12 — every number lives in config.yml)
     // ------------------------------------------------------------------
 
+    // The five parsed maps below are parsed ONCE and cached on the
+    // manager (1.0.12). The plugin has no config-reload path —
+    // config.yml is read at enable and a restart builds a fresh
+    // manager with it — so a parse cannot go stale inside an
+    // enable. Before the cache, every hub row rebuilt these
+    // maps for every figure it printed (nine builds per row,
+    // seven of them config-section scans; see displayFigures).
+    // The returned maps are the cached parses: read-only for
+    // callers. Scalar cfg() reads stay live, as everywhere else
+    // in the suite.
+
+    private Map<String, Double> fameWeightsCache;
+    private Map<String, Double> fameMultipliersCache;
+    private Map<String, Double> prestigeBasesCache;
+    private Map<String, Double> ransomBasesCache;
+    private Map<String, Double> relationFactorsCache;
+
     public Map<String, Double> fameWeights() {
-        Map<String, Double> out = new LinkedHashMap<>();
-        var sec = plugin.getConfig().getConfigurationSection("artifacts.fame.weights");
-        if (sec != null) for (String k : sec.getKeys(false)) out.put(k.toUpperCase(Locale.ROOT), sec.getDouble(k));
-        out.putIfAbsent("DEFAULT", 1.0);
-        return out;
+        if (fameWeightsCache == null) {
+            Map<String, Double> out = new LinkedHashMap<>();
+            var sec = plugin.getConfig().getConfigurationSection("artifacts.fame.weights");
+            if (sec != null) for (String k : sec.getKeys(false)) out.put(k.toUpperCase(Locale.ROOT), sec.getDouble(k));
+            out.putIfAbsent("DEFAULT", 1.0);
+            fameWeightsCache = out;
+        }
+        return fameWeightsCache;
     }
 
     public Map<String, Double> fameMultipliers() {
-        Map<String, Double> out = new LinkedHashMap<>();
-        var sec = plugin.getConfig().getConfigurationSection("artifacts.prestige.fame-multipliers");
-        if (sec != null) for (String k : sec.getKeys(false)) out.put(k.toUpperCase(Locale.ROOT), sec.getDouble(k));
-        out.putIfAbsent("KNOWN", 1.0);
-        return out;
+        if (fameMultipliersCache == null) {
+            Map<String, Double> out = new LinkedHashMap<>();
+            var sec = plugin.getConfig().getConfigurationSection("artifacts.prestige.fame-multipliers");
+            if (sec != null) for (String k : sec.getKeys(false)) out.put(k.toUpperCase(Locale.ROOT), sec.getDouble(k));
+            out.putIfAbsent("KNOWN", 1.0);
+            fameMultipliersCache = out;
+        }
+        return fameMultipliersCache;
     }
 
     public Map<String, Double> prestigeBases() {
-        Map<String, Double> out = new LinkedHashMap<>();
-        out.put("REGALIA", cfg("artifacts.prestige.regalia", 10));
-        out.put("RELIC", cfg("artifacts.prestige.relic", 8));
-        out.put("MASTERWORK", cfg("artifacts.prestige.masterwork", 5));
-        out.put("PRIZE", cfg("artifacts.prestige.prize", 5));
-        out.put("TROPHY", cfg("artifacts.prestige.trophy", 3));
-        return out;
+        if (prestigeBasesCache == null) {
+            Map<String, Double> out = new LinkedHashMap<>();
+            out.put("REGALIA", cfg("artifacts.prestige.regalia", 10));
+            out.put("RELIC", cfg("artifacts.prestige.relic", 8));
+            out.put("MASTERWORK", cfg("artifacts.prestige.masterwork", 5));
+            out.put("PRIZE", cfg("artifacts.prestige.prize", 5));
+            out.put("TROPHY", cfg("artifacts.prestige.trophy", 3));
+            prestigeBasesCache = out;
+        }
+        return prestigeBasesCache;
     }
 
     public Map<String, Double> ransomBases() {
-        Map<String, Double> out = new LinkedHashMap<>();
-        out.put("REGALIA", cfg("artifacts.ransom.regalia-base", 500));
-        out.put("RELIC", cfg("artifacts.ransom.relic-base", 400));
-        out.put("MASTERWORK", cfg("artifacts.ransom.masterwork-base", 150));
-        out.put("PRIZE", cfg("artifacts.ransom.prize-base", 150));
-        out.put("TROPHY", cfg("artifacts.ransom.trophy-base", 150));
-        return out;
+        if (ransomBasesCache == null) {
+            Map<String, Double> out = new LinkedHashMap<>();
+            out.put("REGALIA", cfg("artifacts.ransom.regalia-base", 500));
+            out.put("RELIC", cfg("artifacts.ransom.relic-base", 400));
+            out.put("MASTERWORK", cfg("artifacts.ransom.masterwork-base", 150));
+            out.put("PRIZE", cfg("artifacts.ransom.prize-base", 150));
+            out.put("TROPHY", cfg("artifacts.ransom.trophy-base", 150));
+            ransomBasesCache = out;
+        }
+        return ransomBasesCache;
     }
 
     public Map<String, Double> relationFactors() {
-        Map<String, Double> out = new LinkedHashMap<>();
-        var sec = plugin.getConfig().getConfigurationSection("artifacts.ransom.relation-factors");
-        if (sec != null) for (String k : sec.getKeys(false)) out.put(k.toUpperCase(Locale.ROOT), sec.getDouble(k));
-        out.putIfAbsent("LAWFUL_CAPTOR", 1.0);
-        return out;
+        if (relationFactorsCache == null) {
+            Map<String, Double> out = new LinkedHashMap<>();
+            var sec = plugin.getConfig().getConfigurationSection("artifacts.ransom.relation-factors");
+            if (sec != null) for (String k : sec.getKeys(false)) out.put(k.toUpperCase(Locale.ROOT), sec.getDouble(k));
+            out.putIfAbsent("LAWFUL_CAPTOR", 1.0);
+            relationFactorsCache = out;
+        }
+        return relationFactorsCache;
     }
 
-    public FameMath.Band fameBand(ArtifactRec r) {
-        double s = FameMath.score(fameWeights(), r.entryKinds(), r.holders.size(),
-                Math.max(0, today() - r.mintDay), r.mintBandStart,
-                cfg("artifacts.fame.holder-bonus", 2), cfg("artifacts.fame.age-bonus-per-day", 0.1),
-                cfg("artifacts.fame.age-bonus-cap", 20));
-        return FameMath.band(s, cfg("artifacts.fame.band-known", 25),
-                cfg("artifacts.fame.band-renowned", 60), cfg("artifacts.fame.band-legendary", 120));
-    }
-
-    public double fameScore(ArtifactRec r) {
+    /** The one fame-score computation (A5/A10 inputs), shared by every figure below. */
+    private double fameScoreOf(ArtifactRec r) {
         return FameMath.score(fameWeights(), r.entryKinds(), r.holders.size(),
                 Math.max(0, today() - r.mintDay), r.mintBandStart,
                 cfg("artifacts.fame.holder-bonus", 2), cfg("artifacts.fame.age-bonus-per-day", 0.1),
                 cfg("artifacts.fame.age-bonus-cap", 20));
     }
 
+    private FameMath.Band bandOf(double score) {
+        return FameMath.band(score, cfg("artifacts.fame.band-known", 25),
+                cfg("artifacts.fame.band-renowned", 60), cfg("artifacts.fame.band-legendary", 120));
+    }
+
+    public FameMath.Band fameBand(ArtifactRec r) { return bandOf(fameScoreOf(r)); }
+
+    public double fameScore(ArtifactRec r) { return fameScoreOf(r); }
+
     /** The A5.1a publication for one artifact in its current custody. */
-    public double prestigeWeight(ArtifactRec r) {
+    public double prestigeWeight(ArtifactRec r) { return prestigeWeight(r, fameBand(r)); }
+
+    private double prestigeWeight(ArtifactRec r, FameMath.Band band) {
         double base = PrestigeMath.classBase(r.clazz, r.trophy, prestigeBases());
-        return PrestigeMath.weight(base, fameBand(r), fameMultipliers(), r.state, r.rightfulCustody,
+        return PrestigeMath.weight(base, band, fameMultipliers(), r.state, r.rightfulCustody,
                 cfg("artifacts.prestige.stolen-factor", 0.5),
                 cfg("artifacts.prestige.display-multiplier", 1.0), cfg("artifacts.prestige.held-multiplier", 0.6),
                 cfg("artifacts.prestige.vault-multiplier", 0.3), cfg("artifacts.prestige.transit-multiplier", 0.3));
+    }
+
+    /**
+     * The four figures a hub row prints for one artifact — fame
+     * band, fame score, prestige weight and the LAWFUL_CAPTOR
+     * ransom anchor — computed in ONE pass (1.0.12): the fame
+     * score is evaluated once and shared by the other three,
+     * where the row used to evaluate it four times (once per
+     * figure, through fameBand). The values are exactly
+     * fameBand / fameScore / prestigeWeight /
+     * ransomPrice(r, "LAWFUL_CAPTOR") — one home for the row's
+     * arithmetic, no number changed.
+     */
+    public record DisplayFigures(FameMath.Band band, double score, double prestigeWeight, double ransomAnchor) {}
+
+    public DisplayFigures displayFigures(ArtifactRec r) {
+        double score = fameScoreOf(r);
+        FameMath.Band band = bandOf(score);
+        return new DisplayFigures(band, score, prestigeWeight(r, band), ransomPrice(r, "LAWFUL_CAPTOR", band));
     }
 
     /**
@@ -287,14 +341,27 @@ public final class ArtifactsManager {
      */
     public String relicFaithAt(String locRef) {
         if (locRef == null) return null;
-        Map<String, String> pointLocations = new HashMap<>();
-        for (DisplayPointRec p : data.displayPoints) pointLocations.put(p.id, p.locationKey());
+        // The display-point location map is built only when some
+        // artifact actually rests at a display point (1.0.12):
+        // relicAtLocation consults the map solely for DISPLAY
+        // custody, so with nothing displayed the map cannot
+        // change the answer and is skipped (null is the data
+        // layer's "no display locations" input, as its tests pin).
+        Map<String, String> pointLocations = null;
+        for (ArtifactRec r0 : data.artifacts) {
+            if (!"DISPLAY".equals(r0.custodianKind)) continue;
+            pointLocations = new HashMap<>();
+            for (DisplayPointRec p : data.displayPoints) pointLocations.put(p.id, p.locationKey());
+            break;
+        }
         ArtifactRec r = data.relicAtLocation(locRef, pointLocations);
         return r == null || r.boundId.isBlank() ? null : r.boundId;
     }
 
-    public double ransomPrice(ArtifactRec r, String relation) {
-        return RansomMath.price(RansomMath.classBase(r.clazz, ransomBases()), fameBand(r),
+    public double ransomPrice(ArtifactRec r, String relation) { return ransomPrice(r, relation, fameBand(r)); }
+
+    private double ransomPrice(ArtifactRec r, String relation, FameMath.Band band) {
+        return RansomMath.price(RansomMath.classBase(r.clazz, ransomBases()), band,
                 fameMultipliers(), relation, relationFactors());
     }
 
@@ -649,6 +716,20 @@ public final class ArtifactsManager {
     }
 
     /**
+     * What posting a commission of this class would escrow —
+     * the quote the GUI draft shows BEFORE the click (1.0.8,
+     * GUI-flow fix L3: the founding banner promised the seeded
+     * discount and the flow never showed a number at all).
+     * postCommission charges exactly this.
+     */
+    public double commissionQuote(FactionsHook.FactionInfo f, String classWanted, boolean forFaction) {
+        String cls = classWanted == null ? "" : classWanted.trim().toUpperCase(Locale.ROOT);
+        double base = cfg("artifacts.commission.base-cost", 300);
+        boolean founding = forFaction && "REGALIA".equals(cls) && foundingEligible(f);
+        return founding ? base * cfg("artifacts.commission.founding-discount", 0.5) : base;
+    }
+
+    /**
      * Post a forging commission. Money escrows from the poster
      * (faction treasury for faction commissions, Vault for personal
      * ones) — a transfer into the contract, refunded whole on
@@ -657,9 +738,18 @@ public final class ArtifactsManager {
      */
     public String postCommission(Player poster, FactionsHook.FactionInfo f, String nameWanted, String material,
                                  String classWanted, boolean forFaction) {
-        double base = cfg("artifacts.commission.base-cost", 300);
-        boolean founding = forFaction && "REGALIA".equals(classWanted) && foundingEligible(f);
-        double cost = founding ? base * cfg("artifacts.commission.founding-discount", 0.5) : base;
+        // 1.0.6 (pre-deploy audit PD-2): the class is validated HERE,
+        // in the manager both legs share. The GUI draft can only ever
+        // produce MASTERWORK / REGALIA / PRIZE, but the text leg passed
+        // any token straight through and delivery minted it — RELIC
+        // included, a class whose only legitimate mint is Faith
+        // canonization (A3.2). The class is also normalised here, so
+        // both legs store the same value for the same ask.
+        String cls = classWanted == null ? "" : classWanted.trim().toUpperCase(Locale.ROOT);
+        if (!ParityRules.isCommissionClass(cls))
+            return "No forge takes a commission for that class — a commission's class is MASTERWORK, REGALIA or PRIZE.";
+        double cost = commissionQuote(f, cls, forFaction);
+        boolean founding = forFaction && "REGALIA".equals(cls) && foundingEligible(f);
         CommissionRec c = new CommissionRec();
         c.id = "com-" + (++data.commissionSeq);
         c.posterKey = poster.getUniqueId().toString();
@@ -667,7 +757,7 @@ public final class ArtifactsManager {
         c.factionId = forFaction && f != null ? f.id().toString() : "";
         c.nameWanted = nameWanted;
         c.material = material == null || material.isBlank() ? "IRON_SWORD" : material.toUpperCase(Locale.ROOT);
-        c.classWanted = classWanted;
+        c.classWanted = cls;
         c.founding = founding;
         c.cost = cost;
         c.daysTotal = cfgI("artifacts.commission.days", 3);
@@ -685,7 +775,7 @@ public final class ArtifactsManager {
         data.commissions.add(c);
         if (founding) data.foundingOffers.remove(c.factionId);
         companies.postToBoard(c.id, poster.getName(), cost,
-                "Forging commission: " + nameWanted + " (" + classWanted + ")");
+                "Forging commission: " + nameWanted + " (" + cls + ")");
         save();
         return "Commission " + c.id + " posted — " + (long) cost + " escrowed, " + c.daysTotal
                 + " day(s) at the forge once a smith takes it.";
@@ -766,8 +856,24 @@ public final class ArtifactsManager {
      * DISPLAYED. A captured artifact displayed by its captor gains
      * the TROPHY layer (A1.2/A8.3) and the TROPHY-DISPLAYED entry.
      */
+    /**
+     * May this player use this display point at all? The point's
+     * owner only — the player themselves, or their faction for a
+     * faction point (ParityRules.pointInScope). The GUI Display
+     * page renders nothing else; the manager now speaks the same
+     * rule so the text leg cannot resolve its way past it
+     * (1.0.2 parity fix V4).
+     */
+    public boolean canUsePoint(Player p, DisplayPointRec point) {
+        if (p == null || point == null) return false;
+        var f = factions.available() ? factions.factionOf(p.getUniqueId()) : null;
+        return ParityRules.pointInScope(point.ownerKey, p.getUniqueId().toString(),
+                f != null ? f.id().toString() : null);
+    }
+
     public String displayArtifact(Player p, ArtifactRec r, DisplayPointRec point) {
         if (point == null) return "No such display point.";
+        if (!canUsePoint(p, point)) return "That display point is not yours or your faction's to use.";
         if (!point.artifactId.isBlank()) return "That point already holds an artifact.";
         long inBuilding = data.displayPoints.stream()
                 .filter(x -> x.buildingLabel.equals(point.buildingLabel) && !x.buildingLabel.isBlank()).count();
@@ -800,6 +906,11 @@ public final class ArtifactsManager {
      */
     public String undisplayArtifact(Player p, DisplayPointRec point) {
         if (point == null || point.artifactId.isBlank()) return "That point holds nothing.";
+        // The point gate is the OWNER's (V4); the artifact-side theft
+        // semantics below are untouched — un-displaying an artifact
+        // that is not rightfully yours FROM YOUR OWN point is still
+        // the A8.1 theft act, exactly as the GUI leg has it.
+        if (!canUsePoint(p, point)) return "That display point is not yours or your faction's to use.";
         ArtifactRec r = data.byId(point.artifactId);
         if (r == null) { point.artifactId = ""; save(); return "The point's record was stale; cleared."; }
         ItemStack it = takeItemFromPointContainer(point, r.id);
@@ -859,7 +970,7 @@ public final class ArtifactsManager {
         if ("REGALIA".equals(r.clazz) && "LINE".equals(r.boundKind) && !r.boundId.equals(recipientKey))
             return r.name + " is regalia bound to a line — it is not yours to give outside the line. Regalia moves by succession and capture (A7.2/A8.3).";
         if (recipientIsPlayer) {
-            pendingGifts.put(r.id, giver.getUniqueId().toString());
+            pendingGifts.put(r.id, ParityRules.giftRecord(giver.getUniqueId().toString(), recipientKey));
             Player target = Bukkit.getPlayer(parseUuid(recipientKey));
             if (target != null) target.sendMessage("§6[Artifacts] " + giver.getName() + " offers you " + r.name
                     + " as a gift. /artifact giftaccept " + r.name + " — or the Transfer page of /artifact.");
@@ -888,12 +999,23 @@ public final class ArtifactsManager {
     }
 
     public String acceptGift(Player recipient, ArtifactRec r) {
-        String giverKey = pendingGifts.remove(r.id);
-        if (giverKey == null) return "No gift of " + r.name + " is waiting for you.";
+        String record = pendingGifts.get(r.id);
+        if (record == null) return "No gift of " + r.name + " is waiting for you.";
+        // Two-sided means the RECIPIENT's side (A7.1): the giver cannot
+        // accept their own gift, and no third party can take one addressed
+        // to someone else (1.0.2 parity fix V1 — the check used to be
+        // "a gift exists", whoever asked).
+        if (!ParityRules.canAcceptGift(record, recipient.getUniqueId().toString()))
+            return "That gift of " + r.name + " is not addressed to you — a gift confirms on its recipient's side.";
+        String giverKey = ParityRules.giftGiverOf(record);
         Player giver = Bukkit.getPlayer(parseUuid(giverKey));
         if (giver == null) return "The giver is offline — the gift waits for their return.";
         ItemStack it = takeItemFromPlayer(giver, r.id);
         if (it == null) return "The giver no longer holds " + r.name + ".";
+        // Consumed only once the item has actually moved — a failed
+        // acceptance (giver offline / no longer holding) leaves the
+        // offer standing, as its own refusal messages promise.
+        pendingGifts.remove(r.id);
         recipient.getInventory().addItem(it);
         String before = r.state;
         setCustody(r, "HELD", "PLAYER", recipient.getUniqueId().toString(), "held by " + recipient.getName(), true);
@@ -903,6 +1025,18 @@ public final class ArtifactsManager {
     }
 
     public boolean hasPendingGift(String artifactId) { return pendingGifts.containsKey(artifactId); }
+
+    /** The recorded giver key of a pending player-to-player gift, "" when none is pending. */
+    public String pendingGiftGiver(String artifactId) {
+        String rec = pendingGifts.get(artifactId);
+        return rec == null ? "" : ParityRules.giftGiverOf(rec);
+    }
+
+    /** The recorded recipient key of a pending player-to-player gift, "" when none is pending. */
+    public String pendingGiftRecipient(String artifactId) {
+        String rec = pendingGifts.get(artifactId);
+        return rec == null ? "" : ParityRules.giftRecipientOf(rec);
+    }
 
     // ------------------------------------------------------------------
     // Ransom (A7.3) — the plugin is the escrow
@@ -914,28 +1048,110 @@ public final class ArtifactsManager {
      * payee = current custodian). With holderOpens=true the caller
      * is the custodian offering return-for-price (payer = owner).
      * The price anchor is RansomMath unless a price is named.
+     *
+     * The open is gated HERE, in the manager (1.0.3 re-audit fix
+     * N1 — ParityRules.canOpenRansom): only the custodian or the
+     * rightful side may open, the parties the GUI Transfer page
+     * exposes opens to. Before 1.0.3 this method checked nothing
+     * about the caller, so the text leg let any third party open
+     * an offer on any artifact — and stamped it openedBy "OWNER"
+     * besides. The recorded direction is likewise derived from
+     * the caller's actual role (ParityRules.opensAsHolder), so
+     * openedBy is true by construction on both legs.
+     *
+     * 1.0.4 (parity closure check): the gate's rightful term is
+     * additionally guarded by a non-blank rightful owner. For an
+     * UNBOUND artifact isRightfulSide returns true for anyone
+     * (the A1.2 custody rule), which in 1.0.3 still let any
+     * stranger open an unbound artifact's ransom as its "OWNER";
+     * an unbound artifact's ransom is now the custodian's alone
+     * to open. The A1.2 rule itself is untouched everywhere it
+     * governs custody.
+     *
+     * 1.0.6 (pre-deploy audit PD-3/PD-4): the offer's terms are
+     * validated in this method as well — the relation must be
+     * one of the priced three and a named price must be
+     * positive (ParityRules.isPricedRelation /
+     * validNamedPrice), the rules the GUI draft enforced by
+     * construction while the text leg enforced neither.
      */
     public String openRansom(Player caller, ArtifactRec r, String relation, Double namedPrice, boolean holderOpens) {
         if ("DESTROYED".equals(r.state)) return r.name + " is destroyed. There is nothing to ransom — only a successor to commission.";
         String callerKey = caller.getUniqueId().toString();
+        boolean custodian = callerKey.equals(r.custodianId);
         String ownerKey = rightfulOwnerKey(r);
+        // 1.0.4 (closure check): the rightful term is guarded by a
+        // non-blank owner — isRightfulSide's A1.2 blank-owner rule
+        // ("whoever holds it, holds it") is custody law, not a
+        // ransom credential: unguarded, any stranger counted as
+        // the rightful side of an UNBOUND artifact and could open
+        // its ransom stamped "OWNER". The hub's row predicate
+        // already carried this condition; the manager now does too.
+        boolean rightful = ParityRules.ransomRightful(
+                isRightfulSide(r, callerKey, caller.getUniqueId()), ownerKey);
+        if (!ParityRules.canOpenRansom(callerKey, r.custodianId, rightful, ownerKey))
+            return "A ransom offer for " + r.name + " is the holder's or the rightful owner's to open — you are neither.";
+        // 1.0.6 (pre-deploy audit PD-4 + PD-3): the offer's TERMS are
+        // validated here too, on the far side of the gate. The GUI
+        // draft enforces both by construction — its relation comes
+        // only from the three priced rows and its price only from a
+        // capture requiring v > 0 — while the text leg stored any
+        // relation token verbatim (pricing at the default factor 1.0,
+        // a state the GUI cannot produce) and passed any parsed price
+        // through, zero and negative included, which payKey treats as
+        // success: the item moved for no money. The relation is
+        // normalised here so both legs record the same value.
+        String rel = relation == null ? "LAWFUL_CAPTOR" : relation.trim().toUpperCase(Locale.ROOT);
+        if (!ParityRules.isPricedRelation(rel))
+            return "No ransom runs on that relation — the priced relations are LAWFUL_CAPTOR, WAR_CAPTIVE and THIEF_FENCE.";
+        if (!ParityRules.validNamedPrice(namedPrice))
+            return "A ransom price must be positive — name a price above zero, or none and the anchor stands.";
+        boolean asHolder = ParityRules.opensAsHolder(custodian, rightful, holderOpens);
         String custodianKey = r.custodianId;
+        // The recorded direction, computed before the record exists
+        // so the refusal below mints nothing (1.0.11).
+        String payerKey, payeeKey, receiverKey;
+        if (asHolder) {
+            payerKey = ownerKey.isBlank() ? custodianKey : ownerKey;
+            payeeKey = callerKey;
+            receiverKey = payerKey;
+        } else {
+            payerKey = callerKey;
+            payeeKey = custodianKey;
+            receiverKey = callerKey;
+        }
+        // 1.0.11 (shipped-code full-audit fix N2): refuse an offer
+        // whose payer and payee are the same key. The holder
+        // direction lands there whenever the caller is custodian
+        // AND the rightful side — every unbound piece they hold
+        // (blank owner: the payer falls back to the custodian) and
+        // any PERSON-bound piece they hold. The accept gate makes
+        // such an offer unanswerable in fact (the only party is
+        // the opener, and the opener may never accept), yet it
+        // rendered as awaiting "the other side" — there is none.
+        // No money could move wrongly; this is state honesty, and
+        // the refusal names the shape instead of minting an inert
+        // offer.
+        if (ParityRules.ransomSelfPriced(payerKey, payeeKey))
+            return "No ransom can open for " + r.name + " — you are both its holder and its rightful side, "
+                    + "so the payer and the payee would be the same purse and no one could ever answer it. "
+                    + "It is already yours: keep it, gift it, or display it.";
         RansomOfferRec o = new RansomOfferRec();
         o.id = "ran-" + (++data.ransomSeq);
         o.artifactId = r.id;
-        o.openedBy = holderOpens ? "HOLDER" : "OWNER";
-        o.relation = relation == null ? "LAWFUL_CAPTOR" : relation;
+        o.openedBy = asHolder ? "HOLDER" : "OWNER";
+        // 1.0.8 (GUI-flow fix L2): stamp WHO opened it. openedBy
+        // has always recorded only the direction; with no opener
+        // identity on the record, the accept path could not tell
+        // the opener from the counterparty — and let them accept
+        // their own offer (see acceptRansom).
+        o.openerKey = callerKey;
+        o.relation = rel;
         o.price = namedPrice != null ? namedPrice : ransomPrice(r, o.relation);
         o.openedDay = today();
-        if (holderOpens) {
-            o.payerKey = ownerKey.isBlank() ? custodianKey : ownerKey;
-            o.payeeKey = callerKey;
-            o.receiverKey = o.payerKey;
-        } else {
-            o.payerKey = callerKey;
-            o.payeeKey = custodianKey;
-            o.receiverKey = callerKey;
-        }
+        o.payerKey = payerKey;
+        o.payeeKey = payeeKey;
+        o.receiverKey = receiverKey;
         o.payerName = callerKey.equals(o.payerKey) ? caller.getName() : labelOf(o.payerKey);
         o.payeeName = callerKey.equals(o.payeeKey) ? caller.getName() : labelOf(o.payeeKey);
         data.ransoms.add(o);
@@ -951,14 +1167,96 @@ public final class ArtifactsManager {
      * before any money moves; if it cannot be produced, the accept
      * fails with the offer still open and no coin spent.
      */
+    /**
+     * The ransom offers a player may BROWSE: every OPEN offer they
+     * are a party to under the one party test ({@link #isRansomParty})
+     * — payer, payee, or the artifact's rightful side. Both browse
+     * legs (the GUI Transfer rows and /artifact ransom list) read
+     * this set (1.0.6, pre-deploy audit PD-1). They used to read a
+     * payer/payee-only data filter, so a rightful-side party — a
+     * faction officer on a faction-keyed offer — could accept or
+     * decline by text yet never saw the offer in their Transfer
+     * page. Display only: the accept/decline gate is unchanged.
+     */
+    public List<RansomOfferRec> ransomOffersFor(Player p) {
+        List<RansomOfferRec> out = new ArrayList<>();
+        if (p == null) return out;
+        for (RansomOfferRec o : data.ransoms)
+            if ("OPEN".equals(o.status) && isRansomParty(p, o)) out.add(o);
+        return out;
+    }
+
+    /**
+     * The one party test for ransom offers (ParityRules.isRansomParty):
+     * payer, payee, or the artifact's rightful side. Accept and decline
+     * both gate on it, in the GUI and in text (1.0.2 parity fix V3 —
+     * decline used to gate on nothing).
+     *
+     * 1.0.5 (N1-family follow-on): the rightful term is composed
+     * through the same blank-owner guard the 1.0.4 fix put on the
+     * ransom-OPEN gate (ParityRules.ransomRightful, via the 5-arg
+     * isRansomParty). Unguarded, isRightfulSide's A1.2 rule handed
+     * any caller a true rightful read on an UNBOUND artifact, so a
+     * stranger counted as a party and could accept or decline an
+     * existing offer — killing or intercepting a negotiation that
+     * was never theirs. An unbound artifact's parties are now only
+     * the parties the offer itself names: its payer and its payee.
+     * Bound artifacts compose exactly as before.
+     */
+    public boolean isRansomParty(Player p, RansomOfferRec o) {
+        if (p == null || o == null) return false;
+        ArtifactRec r = data.byId(o.artifactId);
+        String key = p.getUniqueId().toString();
+        boolean rightful = r != null && isRightfulSide(r, key, p.getUniqueId());
+        return ParityRules.isRansomParty(key, o.payerKey, o.payeeKey, rightful,
+                r == null ? null : rightfulOwnerKey(r));
+    }
+
+    /**
+     * The player key that OPENED an offer (1.0.8, GUI-flow fix
+     * L2): the identity stamped at open, or — for offers opened
+     * before the stamp existed — derived from the recorded
+     * direction (ParityRules.ransomOpenerKey reads openedBy at
+     * last). Blank when the opener cannot be identified — and a
+     * blank opener makes the offer unanswerable at accept time
+     * (1.0.9, the fail-closed gate in acceptRansom).
+     */
+    public String ransomOpenerKey(RansomOfferRec o) {
+        if (o == null) return "";
+        return ParityRules.ransomOpenerKey(o.openerKey, o.openedBy, o.payerKey, o.payeeKey);
+    }
+
     public String acceptRansom(Player accepter, RansomOfferRec o) {
         if (o == null || !"OPEN".equals(o.status)) return "That offer is not open.";
         ArtifactRec r = data.byId(o.artifactId);
         if (r == null) return "The artifact is gone from the registry.";
-        boolean party = accepter.getUniqueId().toString().equals(o.payerKey)
-                || accepter.getUniqueId().toString().equals(o.payeeKey)
-                || isRightfulSide(r, accepter.getUniqueId().toString(), accepter.getUniqueId());
-        if (!party) return "You are not a party to that offer.";
+        if (!isRansomParty(accepter, o)) return "You are not a party to that offer.";
+        // 1.0.8 (GUI-flow fix L2): the opener may never accept
+        // their own offer — acceptance is the OTHER side's act,
+        // the mirror of the gift rule 1.0.2 pinned. Ungated, a
+        // holder opened at a self-named price and accepted in the
+        // same breath, charging the rightful owner's balance; an
+        // owner opened at 1 coin and accepted, taking the item.
+        // The GUI rendered the self-accept button without a
+        // warning, and the text leg reached the same hole. The
+        // gate sits HERE, in the manager both legs share, keyed
+        // on the opener identity openRansom now stamps (derived
+        // from openedBy for pre-1.0.8 offers).
+        // 1.0.9 (GUI-flow re-audit N2): the gate FAILS CLOSED —
+        // ParityRules.ransomAcceptRefused also refuses when the
+        // opener cannot be positively identified at all (a
+        // pre-stamp legacy offer with neither openerKey nor
+        // openedBy recorded). Such an offer is unanswerable: it
+        // may be declined, never accepted, because either party
+        // could be its opener and both exploit shapes run
+        // through opposite parties. The parties decline it and
+        // open a fresh, stamped offer.
+        String openerKey = ransomOpenerKey(o);
+        if (ParityRules.ransomAcceptRefused(accepter.getUniqueId().toString(), openerKey)) {
+            if (openerKey == null || openerKey.isBlank())
+                return "This offer predates the opener stamp — the books cannot say who opened it, so no one may accept it: either side could be its opener. Decline it and open a fresh offer; the new one is stamped.";
+            return "An offer is the other side's to accept — you opened this one. It stands until they answer it, or decline it.";
+        }
         // 1) Locate the item first (escrow discipline: no item, no money).
         ItemStack item = null;
         Player payeePlayer = parseUuid(o.payeeKey) != null ? Bukkit.getPlayer(parseUuid(o.payeeKey)) : null;
@@ -1012,6 +1310,11 @@ public final class ArtifactsManager {
 
     public String declineRansom(Player p, RansomOfferRec o) {
         if (o == null || !"OPEN".equals(o.status)) return "That offer is not open.";
+        // Same party gate as accept (1.0.2 parity fix V3): an offer is
+        // the parties' business — a stranger who learns its (sequential)
+        // id cannot kill it from the text leg, exactly as the GUI leg,
+        // which only ever renders parties' offers, already implied.
+        if (!isRansomParty(p, o)) return "You are not a party to that offer — it is not yours to refuse.";
         o.status = "DECLINED";
         save();
         return "Offer " + o.id + " declined. Refusal is free and final for that offer — siege, theft-back and war remain the other negotiators.";
@@ -1208,18 +1511,44 @@ public final class ArtifactsManager {
         }
         if (!faith.isCathedral(venueFaith, templeLabel))
             return templeLabel + " is not a cathedral of the right faith in Faith's registry — the rite needs a cathedral-tier temple (A9.3).";
-        double cost = cfg("artifacts.rite.cost", 2500);
-        Material mat = Material.matchMaterial(cfgS("artifacts.rite.material", "NETHERITE_INGOT"));
-        int count = cfgI("artifacts.rite.material-count", 4);
+        double cost = riteCost();
+        Material mat = riteMaterial();
+        int count = riteMaterialCount();
         if (mat != null && !holder.getInventory().contains(mat, count))
             return "The altar wants " + count + "x " + mat.name() + " burned with the offering — you do not carry them.";
         if (!vault.withdraw(holder.getUniqueId(), cost))
             return "The rite costs " + (long) cost + ", consumed. Your balance cannot carry it.";
         if (mat != null) holder.getInventory().removeItem(new ItemStack(mat, count));
-        data.ritePending.put(r.id, cfgI("artifacts.rite.material-days", 7));
+        data.ritePending.put(r.id, riteDays());
         save();
         return "The rite begins at " + templeLabel + ": " + (long) cost + " and the offerings are consumed. "
-                + cfgI("artifacts.rite.material-days", 7) + " day(s) of preparation — when they pass, " + r.name + " cannot be destroyed. It can still be stolen.";
+                + riteDays() + " day(s) of preparation — when they pass, " + r.name + " cannot be destroyed. It can still be stolen.";
+    }
+
+    // The rite's price, as named accessors (1.0.8, GUI-flow fix
+    // L1): the GUI confirm page and the hub lore quote THESE, and
+    // startRite charges THESE — one source, so the price a player
+    // reads is the price the altar takes. Before 1.0.8 the flow
+    // showed no number anywhere and disclosed the amounts only
+    // in the result message, after consumption.
+
+    /** The rite's money cost (config artifacts.rite.cost). */
+    public double riteCost() { return cfg("artifacts.rite.cost", 2500); }
+
+    /** The material burned at the altar (config artifacts.rite.material); null if unmatched. */
+    public Material riteMaterial() { return Material.matchMaterial(cfgS("artifacts.rite.material", "NETHERITE_INGOT")); }
+
+    /** How many of the material burn (config artifacts.rite.material-count). */
+    public int riteMaterialCount() { return cfgI("artifacts.rite.material-count", 4); }
+
+    /** Preparation days before the effect lands (config artifacts.rite.material-days). */
+    public int riteDays() { return cfgI("artifacts.rite.material-days", 7); }
+
+    /** The rite's full price in one line — the confirm page's wording and the hub's. */
+    public String ritePriceLine() {
+        Material mat = riteMaterial();
+        return (long) riteCost() + " coins" + (mat == null ? "" : " + " + riteMaterialCount() + "x " + mat.name())
+                + ", consumed · " + riteDays() + " day(s) of preparation";
     }
 
     // ------------------------------------------------------------------
@@ -1264,7 +1593,6 @@ public final class ArtifactsManager {
         if (r == null || "DESTROYED".equals(r.state)) return;
         dropShield.remove(artifactId);
         String before = r.state;
-        boolean wasDisplayedOrVaulted = "DISPLAYED".equals(before) || "VAULTED".equals(before);
         boolean rightful = isRightfulSide(r, p.getUniqueId().toString(), p.getUniqueId());
         // Enemy possession clock (A8.3): only meaningful across a war line.
         UUID myFaction = null, ownerFaction = parseUuid(r.boundKind.equals("FACTION") ? r.boundId : "");
@@ -1277,9 +1605,11 @@ public final class ArtifactsManager {
         setCustody(r, "HELD", "PLAYER", p.getUniqueId().toString(), "held by " + p.getName(), rightful || (r.rightfulCustody && !enemy));
         if (enemy) notePossession(r, myFaction, true);
         else notePossession(r, null, false);
-        if (wasDisplayedOrVaulted && !rightful && !"IN_TRANSIT".equals(before)) {
+        if (ArtifactLogic.isTheft(before, rightful, false)) {
             // Taken out of an anchored display or a vault by unrightful hands:
-            // the theft event (container-close scans land here too).
+            // the theft event (container-close scans land here too). The
+            // classification is ArtifactLogic.isTheft (A8.1) — no lawful
+            // channel explains a bare pickup.
             recordTheft(r, p.getUniqueId().toString(), p.getName(), before, "taken from " + before.toLowerCase(Locale.ROOT) + " custody");
         } else if ("LOST".equals(before)) {
             record(r, "RECOVERED", p.getName(), "found by " + p.getName() + " — a LOST artifact returns to the world's knowledge", before);
@@ -1310,11 +1640,10 @@ public final class ArtifactsManager {
     public void clearDropShield(String artifactId) { dropShield.remove(artifactId); }
 
     /**
-     * Scan one online player's inventory: refresh custody sightings
-     * and feed the dupe detector. Returns artifactId -> instance
-     * sightings across ALL online players when called via
-     * reconcileSightings; this per-player pass just refreshes
-     * lastSeen for what the player carries.
+     * Scan one online player's inventory (join-time, A2.2): refresh
+     * lastSeen for what the player carries. The daily dupe sweep
+     * across ALL online players lives in reconcile(), which folds
+     * this same refresh into its single sightings walk (1.0.12).
      */
     public void scanPlayer(Player p) {
         for (ItemStack it : p.getInventory().getContents()) {
@@ -1340,12 +1669,18 @@ public final class ArtifactsManager {
     public String reconcile() {
         List<String> notes = new ArrayList<>();
         // -- dupe detection (I1/A2.3): sightings across online players.
+        // One walk per inventory (1.0.12): the sightings collection and
+        // scanPlayer's lastSeen refresh read the same slots, so they
+        // share the pass — each bound slot pays one boundIdOf + one
+        // byId instead of two of each.
         Map<String, List<Player>> sightings = new LinkedHashMap<>();
         for (Player p : Bukkit.getOnlinePlayers()) {
-            scanPlayer(p);
             for (ItemStack it : p.getInventory().getContents()) {
                 String id = boundIdOf(it);
-                if (id != null) sightings.computeIfAbsent(id, k -> new ArrayList<>()).add(p);
+                if (id == null) continue;
+                sightings.computeIfAbsent(id, k -> new ArrayList<>()).add(p);
+                ArtifactRec r = data.byId(id);
+                if (r != null && !"DESTROYED".equals(r.state)) r.lastSeenDay = today();
             }
         }
         List<ArtifactLogic.Instance> instances = new ArrayList<>();

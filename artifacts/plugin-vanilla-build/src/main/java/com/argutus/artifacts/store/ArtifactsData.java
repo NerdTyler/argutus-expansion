@@ -1,14 +1,17 @@
 package com.argutus.artifacts.store;
 
+import com.argutus.artifacts.logic.ParityRules;
 import com.argutus.artifacts.model.ArtifactRec;
 import com.argutus.artifacts.model.CommissionRec;
 import com.argutus.artifacts.model.DisplayPointRec;
 import com.argutus.artifacts.model.RansomOfferRec;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * The whole Artifacts state as a pure in-memory model (no Bukkit
@@ -112,10 +115,22 @@ public final class ArtifactsData {
         return out;
     }
 
-    public List<ArtifactRec> boundTo(String boundKind, String boundId) {
+    /** Display points owned by any of the given keys (a player's own key and their faction's key). */
+    public List<DisplayPointRec> pointsOwnedBy(String... ownerKeys) {
+        List<DisplayPointRec> out = new ArrayList<>();
+        Set<String> keys = new HashSet<>();
+        if (ownerKeys != null) for (String k : ownerKeys) if (k != null && !k.isBlank()) keys.add(k);
+        if (keys.isEmpty()) return out;
+        for (DisplayPointRec r : displayPoints) if (keys.contains(r.ownerKey)) out.add(r);
+        return out;
+    }
+
+    /** The faction scope (ParityRules.inFactionScope): bound to the faction OR custodied by it. */
+    public List<ArtifactRec> factionScope(String factionId) {
         List<ArtifactRec> out = new ArrayList<>();
+        if (factionId == null || factionId.isBlank()) return out;
         for (ArtifactRec r : artifacts)
-            if (r.boundKind.equals(boundKind) && r.boundId.equals(boundId == null ? "" : boundId)) out.add(r);
+            if (ParityRules.inFactionScope(r.boundId, r.custodianId, factionId)) out.add(r);
         return out;
     }
 
@@ -165,13 +180,14 @@ public final class ArtifactsData {
         return null;
     }
 
-    public List<RansomOfferRec> openRansomsFor(String key) {
-        List<RansomOfferRec> out = new ArrayList<>();
-        if (key == null) return out;
-        for (RansomOfferRec r : ransoms)
-            if ("OPEN".equals(r.status) && (key.equals(r.payerKey) || key.equals(r.payeeKey))) out.add(r);
-        return out;
-    }
+    // NOTE (1.0.6, pre-deploy audit PD-1): there is deliberately no
+    // payer/payee-only browse filter here any more. Both browse legs
+    // used to read one, which hid offers from rightful-side parties
+    // the manager's party test admits (a faction officer on a
+    // faction-keyed offer could act by text but saw no GUI row).
+    // Browsing now reads ArtifactsManager.ransomOffersFor — the
+    // isRansomParty set — so the browse set and the act set are
+    // the same set by construction.
 
     // ---- codec ----
 

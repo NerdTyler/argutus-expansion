@@ -1,5 +1,5 @@
 name: ArgutusArtifacts
-version: 1.0.1-hybrid1
+version: 1.0.12-hybrid1
 main: com.argutus.artifacts.ArgutusArtifacts
 api-version: '1.21'
 author: Gord (for Argutus Gaming)
@@ -8,7 +8,7 @@ softdepend: [ArgutusFactions, ArgutusCore, ArgutusNpcs, ArgutusFaith, ArgutusCro
 commands:
   artifact:
     description: ArgutusArtifacts hub - registry, your custody, provenance, commissions, transfer, display
-    usage: /artifact [help|list|info|provenance|commission|gift|ransom|display|undisplay|displaypoint|claim-inheritance|rite|admin]
+    usage: /artifact [help|list|info|provenance|commission|gift|giftaccept|ransom|display|undisplay|displaypoint|claim-inheritance|rite|status|admin]
     permission: argutusartifacts.use
 permissions:
   argutusartifacts.use:
