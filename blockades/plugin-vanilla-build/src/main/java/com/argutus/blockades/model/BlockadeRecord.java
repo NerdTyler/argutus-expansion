@@ -77,6 +77,14 @@ public final class BlockadeRecord {
 
     public boolean open() { return !"CLOSED".equals(state); }
 
+    /**
+     * On station: arrived and holding - ACTIVE, or DECAYING down the
+     * B5 ladder. The one state pair effectiveness (B4) and neutral
+     * grievance (B9) judge by; named once here (1.0.11) instead of
+     * repeating the two string tests at every call site.
+     */
+    public boolean onStation() { return "ACTIVE".equals(state) || "DECAYING".equals(state); }
+
     /** Funded hulls on station (the DECAYING ladder un-funds hulls; they sail home). */
     public int fundedShips() { int n = 0; for (ShipCommit s : ships) if (s.funded) n++; return n; }
 

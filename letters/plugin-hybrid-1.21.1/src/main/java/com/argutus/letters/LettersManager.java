@@ -8,6 +8,7 @@ import com.argutus.letters.hook.NpcsHook;
 import com.argutus.letters.hook.VaultHook;
 import com.argutus.letters.logic.LetterMath;
 import com.argutus.letters.logic.LetterRules;
+import com.argutus.letters.logic.RankMemo;
 import com.argutus.letters.model.LetterRec;
 import com.argutus.letters.model.SealRec;
 import com.argutus.letters.store.LettersData;
@@ -26,10 +27,12 @@ import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitRunnable;
 
+import java.text.SimpleDateFormat;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -102,6 +105,250 @@ public final class LettersManager {
 
     public LettersData data() { return data; }
     public JavaPlugin plugin() { return plugin; }
+
+    // ------------------------------------------------------------------
+    // Party & gates (§L14, 1.0.2): ONE home for every eligibility check,
+    // wrapped here over the pure LetterRules predicates. The hub and the
+    // command both ask the manager — neither leg keeps a gate of its own
+    // (the 1.0.1 countersign/decline gates lived in the command class
+    // only, where a GUI leg calling the manager directly would have
+    // silently dropped them).
+    // ------------------------------------------------------------------
+
+    private int rankIn(UUID factionId, Player p) {
+        return factionId != null && factions.available() ? factions.rankOf(factionId, p.getUniqueId()) : -1;
+    }
+
+    /**
+     * GateView — one viewer's party standing, judged per record with
+     * the rank reads memoized (logic/RankMemo, 1.0.9). A list render
+     * (a GUI panel, a text list) takes ONE view and asks it about
+     * every record, so the reflective rankOf cost is paid once per
+     * distinct faction instead of twice per record; a single-record
+     * caller takes the one-shot wrappers below, which delegate here
+     * — there is exactly ONE wrapper implementation of each gate,
+     * and every verdict still comes from the pure LetterRules
+     * predicates. A view is created per render and discarded with
+     * it; it is not shared between players or kept between renders.
+     */
+    public final class GateView {
+        private final String viewerKey;
+        private final RankMemo ranks;
+
+        private GateView(Player p) {
+            this.viewerKey = p.getUniqueId().toString();
+            this.ranks = new RankMemo(f -> rankIn(f, p));
+        }
+
+        /** Recipient-side party: the addressee, or an officer of the recipient faction. */
+        public boolean isRecipientParty(LetterRec r) {
+            return LetterRules.recipientParty(viewerKey, ranks.rankIn(r.recipientFaction), r);
+        }
+
+        /** Sender-side party: the sender, or any member of the sender faction. */
+        public boolean isSenderParty(LetterRec r) {
+            return LetterRules.senderParty(viewerKey, ranks.rankIn(r.senderFaction), r);
+        }
+
+        /** A party to the letter at all — the filter the inbox, the in-transit
+         *  board, the archive and the read gate all share (1.0.2 unification). */
+        public boolean isParty(LetterRec r) {
+            return LetterRules.partyTo(viewerKey,
+                    ranks.rankIn(r.recipientFaction), ranks.rankIn(r.senderFaction), r);
+        }
+
+        /** §L10.1: an instrument is answerable by this viewer right now —
+         *  delivered, unanswered, and the recipient-side gate holds. */
+        public boolean canAnswer(LetterRec r) {
+            return "DELIVERED".equals(r.state) && !r.answered
+                    && LetterRules.countersignGate(viewerKey,
+                            ranks.rankIn(r.recipientFaction), ranks.rankIn(r.senderFaction), r);
+        }
+
+        /** §L9.2 contents gate (1.0.8, audit-fix NEW-2): the pure
+         *  LetterRules.contentReadable with this viewer's ranks — the
+         *  read act and the GUI read panel both ask here, so neither leg
+         *  can show the recipient side the contents of a letter that has
+         *  not arrived. */
+        public boolean canReadContents(LetterRec r) {
+            return LetterRules.contentReadable(viewerKey,
+                    ranks.rankIn(r.recipientFaction), ranks.rankIn(r.senderFaction), r);
+        }
+
+        /** §L3 archive membership (1.0.8, audit-fix NEW-2): a party to the
+         *  letter AND a finished record (LetterRules.archiveRecord). The
+         *  archive lists on both legs filter through here — a draft or a
+         *  letter still on the road is never an archive row. */
+        public boolean inArchive(LetterRec r) {
+            return isParty(r) && LetterRules.archiveRecord(r);
+        }
+    }
+
+    /** A fresh GateView for one render (see GateView). */
+    public GateView gateView(Player p) { return new GateView(p); }
+
+    /** Recipient-side party: the addressee, or an officer of the recipient faction. */
+    public boolean isRecipientParty(Player p, LetterRec r) { return gateView(p).isRecipientParty(r); }
+
+    /** Sender-side party: the sender, or any member of the sender faction. */
+    public boolean isSenderParty(Player p, LetterRec r) { return gateView(p).isSenderParty(r); }
+
+    /** A party to the letter at all — the filter the inbox, the in-transit
+     *  board, the archive and the read gate all share (1.0.2 unification). */
+    public boolean isParty(Player p, LetterRec r) { return gateView(p).isParty(r); }
+
+    /** §L3 compose gates (§L14): "" when the composition may proceed. When
+     *  Factions is absent there is no faction to lack — degraded mode. */
+    public String composeRefusal(Player sender, int tier, String instrument, UUID recipientFaction) {
+        boolean inFaction = !factions.available() || factions.factionOf(sender.getUniqueId()) != null;
+        return LetterRules.composeRefusal(inFaction, tier, recipientFaction != null, instrument);
+    }
+
+    /** §L11 dispatch gate (1.0.6, GUI-flow L3 — the spec-intent fix):
+     *  "" when this player may dispatch this draft. The gate is the
+     *  pure LetterRules.dispatchAllowed wrapped with live rank reads:
+     *  sender party always, and a faction's Tier 2 instrument only by
+     *  its leader (rank 3). One home — the Outbox panel, the draft
+     *  panel and /letter dispatch all ask here. */
+    public String dispatchRefusal(Player p, LetterRec rec) {
+        if (rec == null || !"DRAFT".equals(rec.state)) return "That letter is not a dispatchable draft.";
+        boolean gateApplies = rec.tier >= 2 && rec.senderFaction != null && factions.available();
+        if (LetterRules.dispatchAllowed(p.getUniqueId().toString(), rankIn(rec.senderFaction, p), gateApplies, rec))
+            return "";
+        if (!isSenderParty(p, rec)) return "The dispatch act is the sender's alone (§L11).";
+        return "A Tier 2 instrument is dispatched by the faction's LEADER alone (§L11) — this draft awaits its leader.";
+    }
+
+    /** §L11 (1.0.6): true when a Tier 2 composition by THIS player, in
+     *  their faction's name, may not be dispatched by their own hand —
+     *  it lands in the outbox as a draft awaiting the leader instead.
+     *  The compose-and-send legs (GUI composer, /letter send) read
+     *  this before dispatching a freshly created draft. */
+    public boolean tier2LeaderGate(Player p, int tier) {
+        if (tier < 2 || !factions.available()) return false;
+        FactionsHook.FactionInfo sf = factions.factionOf(p.getUniqueId());
+        return sf != null && factions.rankOf(sf.id(), p.getUniqueId()) < 3;
+    }
+
+    /** Discard a stored draft (1.0.6, GUI-flow S7): the sender party
+     *  throws a DRAFT away — the record is removed and the act is
+     *  ledgered. Anything already dispatched is beyond discard. */
+    public String discardDraft(Player p, LetterRec rec) {
+        if (rec == null || !"DRAFT".equals(rec.state)) return "Only a draft can be discarded.";
+        if (!isSenderParty(p, rec)) return "A draft is its sender's to discard (§L11).";
+        data.letters.remove(rec);
+        data.appendLedger("DRAFT_DISCARDED|" + rec.id + "|" + p.getName() + "|" + System.currentTimeMillis());
+        save();
+        return "";
+    }
+
+    /** §L10.1: an instrument is answerable by this player right now —
+     *  delivered, unanswered, and the recipient-side gate holds. */
+    public boolean canAnswer(Player p, LetterRec r) { return gateView(p).canAnswer(r); }
+
+    /** §L9.2 contents gate (1.0.8, audit-fix NEW-2): the pure
+     *  LetterRules.contentReadable wrapped with live rank reads — the
+     *  read act and the GUI read panel both ask here, so neither leg
+     *  can show the recipient side the contents of a letter that has
+     *  not arrived. */
+    public boolean canReadContents(Player p, LetterRec r) { return gateView(p).canReadContents(r); }
+
+    /** §L3 archive membership (1.0.8, audit-fix NEW-2): a party to the
+     *  letter AND a finished record (LetterRules.archiveRecord). The
+     *  archive lists on both legs filter through here — a draft or a
+     *  letter still on the road is never an archive row. */
+    public boolean inArchive(Player p, LetterRec r) { return gateView(p).inArchive(r); }
+
+    /** The one-line record description (§L14) — the record VERBATIM.
+     *  Since 1.0.8 only the admin trace prints this: every reader-
+     *  facing surface, the archive included, presents through the
+     *  §L8.2 fog (describeFogged) — the archive's raw-state printing
+     *  was the fog's last breach (audit-fix NEW-2). */
+    public static String describe(LetterRec r) {
+        return describe(r, r.state);
+    }
+
+    /** The reader-facing line (§L14, 1.0.4): the same description with
+     *  the state passed through the §L8.2 fog (LetterRules.presentedState)
+     *  — an INTERCEPTED_READ letter presents as IN_TRANSIT, exactly as
+     *  the GUI in-transit board renders it. The shared read act and the
+     *  transit/outbox lists print THIS line, so no leg can name the
+     *  interception the fog exists to hide. */
+    public static String describeFogged(LetterRec r) {
+        return describe(r, LetterRules.presentedState(r.state));
+    }
+
+    private static String describe(LetterRec r, String shownState) {
+        return r.id + " · T" + r.tier + (r.tier == 2 ? " " + r.instrument : "") + " · "
+                + r.senderName + " → " + r.recipientName + " · " + shownState
+                + " · seal " + r.sealState.toLowerCase(Locale.ROOT) + " · via " + r.channel;
+    }
+
+    /** The record-date format — the ONE home (1.0.9): the hub and the
+     *  command format delivered / expected times through here, so a
+     *  date reads the same on every surface. "—" for an unset time. */
+    public static String when(long ms) {
+        return ms <= 0 ? "—" : new SimpleDateFormat("MMM d HH:mm").format(new Date(ms));
+    }
+
+    /**
+     * The read act (§L9.2, §L14) — ONE implementation both legs call, so
+     * the gates and the side-effects cannot diverge: a party who may
+     * read contents (LetterRules.contentReadable — the sender side at
+     * any state, the recipient side once DELIVERED) reads in full
+     * (line, terms, body, ultimatum deadline) and claims the book of
+     * a delivered letter; a recipient-side party whose letter has not
+     * arrived sees the record line and the on-delivery notice, never
+     * the contents (1.0.8, audit-fix NEW-2); a NON-party opening an
+     * INTACT in-transit letter breaks its seal — the tamper act, with
+     * §L9.3's consequence waiting at delivery — and reads nothing of
+     * its contents.
+     */
+    public void readLetter(Player p, LetterRec rec) {
+        boolean party = isParty(p, rec);
+        if (!party && "INTACT".equals(rec.sealState)
+                && ("IN_TRANSIT".equals(rec.state) || "INTERCEPTED_READ".equals(rec.state))) {
+            breakSeal(rec, p.getName());
+            p.sendMessage("§7[Letters] You broke the seal. The record knows, and §L9.3 will run at delivery.");
+        }
+        if ("DELIVERED".equals(rec.state) && party) claimBook(p, rec);
+        // §L8.2 (1.0.4): the read act presents the FOGGED line — a
+        // letter intercepted and read on the road still reads as
+        // IN TRANSIT here, as it does on the GUI board.
+        p.sendMessage("§e[Letters] " + describeFogged(rec));
+        if (!party) {
+            p.sendMessage("§7[Letters] Its contents are for its parties alone (§L9).");
+            return;
+        }
+        // §L9.2 (1.0.8, audit-fix NEW-2): the recipient side holds no
+        // copy before delivery — the contents open when the letter
+        // ARRIVES, not when its id is guessed. The sender side reads
+        // its own words at any state (canReadContents carries both).
+        if (!canReadContents(p, rec)) {
+            p.sendMessage("§7[Letters] Its contents open on delivery (§L9) — this letter has not arrived.");
+            return;
+        }
+        if (rec.tier == 2 && !rec.terms.isEmpty()) p.sendMessage("§7[Letters] " + rec.terms.replace("\n", " "));
+        if (!rec.bodyText.isEmpty()) p.sendMessage("§f" + rec.bodyText);
+        if (rec.deadlineMillis > 0 && "ULTIMATUM".equals(rec.instrument))
+            p.sendMessage("§7[Letters] Deadline: " + when(rec.deadlineMillis)
+                    + (rec.finalUltimatum ? " (FINAL — §L10.2)" : ""));
+    }
+
+    /** §L5.1/§L6.4 post-desk designation — faction officers only; the
+     *  chest the officer is looking at (<= 6 blocks, a container).
+     *  Returns "" on success, else the refusal both legs print. */
+    public String designateDesk(Player p) {
+        FactionsHook.FactionInfo f = factions.available() ? factions.factionOf(p.getUniqueId()) : null;
+        if (f == null) return "Post desks belong to factions (§L5.1).";
+        if (factions.rankOf(f.id(), p.getUniqueId()) < 2) return "Officers designate the post desk.";
+        Block b = p.getTargetBlockExact(6);
+        if (b == null || !(b.getState() instanceof Container))
+            return "Look at the chest that is your faction's post desk.";
+        data.deskChests.put(f.id().toString(), locString(b.getLocation()));
+        save();
+        return "";
+    }
     public FactionsHook factions() { return factions; }
     public CrownHook crown() { return crown; }
     public FaithHook faith() { return faith; }
@@ -112,6 +359,8 @@ public final class LettersManager {
 
     public static long today() { return System.currentTimeMillis() / 86_400_000L; }
 
+    // §L13: every config read in the plugin goes through these three —
+    // the config keys themselves are frozen surface (letters.*).
     private double cfg(String path, double def) { return plugin.getConfig().getDouble("letters." + path, def); }
     private int cfgI(String path, int def) { return plugin.getConfig().getInt("letters." + path, def); }
 
@@ -279,6 +528,53 @@ public final class LettersManager {
         return List.of(new LetterMath.Leg(dist, LetterMath.Mode.OPEN));
     }
 
+    /** The §L5.3 board fee for a distance and tier — the ONE home of
+     *  the computation (1.0.6, GUI-flow L1): dispatch charges exactly
+     *  what this returns, and every surface that prints a fee (the
+     *  channel picker, the DISPATCH button, the confirm panel, the
+     *  decoy row) reads it from here, so the price shown is the price
+     *  charged by construction. */
+    public double courierFeeFor(double distanceBlocks, int tier) {
+        return LetterMath.courierFee(distanceBlocks, tier, cfg("courier-fee-base", 10),
+                cfg("courier-fee-per-1000-blocks", 5), cfg("courier-fee-tier2-multiplier", 2.0));
+    }
+
+    /** The route distance a dispatch by this sender to this recipient
+     *  would run (1.0.6): the same resolution routeFor applies at
+     *  dispatch — recipient faction seat, else the recipient player's
+     *  position, else the 1000-block default — read WITHOUT mutating
+     *  any record, so a fee can be quoted before the act. */
+    public double previewDistance(Player sender, UUID recipientFaction, String recipientKey) {
+        Location from = sender != null ? sender.getLocation() : null;
+        Location to = null;
+        if (recipientFaction != null) {
+            FactionsHook.FactionInfo rf = factions.byId(recipientFaction);
+            if (rf != null && !rf.homeWorld().isEmpty()) {
+                World w = Bukkit.getWorld(rf.homeWorld());
+                if (w != null) to = new Location(w, rf.homeX(), 64, rf.homeZ());
+            }
+        }
+        if (to == null && recipientKey != null && !recipientKey.startsWith("faction:")) {
+            try {
+                Player rp = Bukkit.getPlayer(UUID.fromString(recipientKey));
+                if (rp != null) to = rp.getLocation();
+            } catch (IllegalArgumentException ignored) {}
+        }
+        return (from != null && to != null && from.getWorld() == to.getWorld()) ? from.distance(to) : 1000.0;
+    }
+
+    /** The contract-courier fee a dispatch would charge right now (1.0.6). */
+    public double previewCourierFee(Player sender, UUID recipientFaction, String recipientKey, int tier) {
+        return courierFeeFor(previewDistance(sender, recipientFaction, recipientKey), tier);
+    }
+
+    /** The fee a §L8.4 decoy off this parent dispatch would charge (1.0.6, S10):
+     *  a Tier 0 contract-courier ride to the parent's recipient. */
+    public double decoyFeePreview(Player sender, LetterRec parent) {
+        if (parent == null) return 0;
+        return previewCourierFee(sender, parent.recipientFaction, parent.recipientKey, 0);
+    }
+
     /**
      * Dispatch (§L4): ONE act. The book leaves the sender's hands (or is
      * consumed from stock), the record goes IN_TRANSIT, the courier
@@ -311,8 +607,7 @@ public final class LettersManager {
             rec.sealState = "INTACT";
         }
         if (channel == LetterMath.Channel.CONTRACT_COURIER) {
-            double fee = LetterMath.courierFee(rec.distanceBlocks, rec.tier, cfg("courier-fee-base", 10),
-                    cfg("courier-fee-per-1000-blocks", 5), cfg("courier-fee-tier2-multiplier", 2.0));
+            double fee = courierFeeFor(rec.distanceBlocks, rec.tier);
             if (sender != null && !vault.charge(sender, fee))
                 return "The board fee is " + fee + " — the escrow could not be taken (§L5.3).";
             if (fee > 0) data.appendLedger("FEE|" + rec.id + "|" + fee + "|" + now);
@@ -326,6 +621,10 @@ public final class LettersManager {
     /** §L8.4 decoys: Tier 0 sealed look-alikes on other routes, capped per dispatch (R65). */
     public String dispatchDecoy(Player sender, LetterRec parent) {
         if (parent == null || !"IN_TRANSIT".equals(parent.state)) return "Decoys ride with a live dispatch.";
+        // §L8.4 (1.0.2): decoys ride with your OWN dispatch — the gate
+        // lives here so the GUI leg inherits it with the text leg.
+        if (!LetterRules.decoyGate(sender.getUniqueId().toString(), rankIn(parent.senderFaction, sender), parent))
+            return "Decoys ride with your own dispatch (§L8.4).";
         int cap = cfgI("decoys-per-dispatch", 3);
         if (!LetterRules.decoyAllowed(data.decoysOf(parent.id), cap))
             return "The decoy cap is " + cap + " per dispatch (R65).";
@@ -502,7 +801,13 @@ public final class LettersManager {
     // ------------------------------------------------------------------
 
     public String countersign(Player actor, LetterRec rec) {
-        if (!"DELIVERED".equals(rec.state) || rec.answered) return "Nothing awaiting a countersign there.";
+        // §L10.1 gate lives HERE (1.0.2), not in any one leg: delivered,
+        // recipient-side party, not the sender — then unanswered.
+        if (!"DELIVERED".equals(rec.state)) return "No delivered instrument under that id.";
+        if (!LetterRules.countersignGate(actor.getUniqueId().toString(),
+                rankIn(rec.recipientFaction, actor), rankIn(rec.senderFaction, actor), rec))
+            return "The countersign is the RECIPIENT's seal (§L10.1).";
+        if (rec.answered) return "Nothing awaiting a countersign there.";
         rec.answered = true;
         switch (rec.instrument) {
             case "TREATY" -> {
@@ -567,7 +872,12 @@ public final class LettersManager {
     }
 
     public String decline(Player actor, LetterRec rec) {
-        if (!"DELIVERED".equals(rec.state) || rec.answered) return "Nothing open to decline there.";
+        // §L10.1: the same recipient-side gate as the countersign (1.0.2).
+        if (!"DELIVERED".equals(rec.state)) return "No delivered instrument under that id.";
+        if (!LetterRules.countersignGate(actor.getUniqueId().toString(),
+                rankIn(rec.recipientFaction, actor), rankIn(rec.senderFaction, actor), rec))
+            return "The countersign is the RECIPIENT's seal (§L10.1).";
+        if (rec.answered) return "Nothing open to decline there.";
         rec.answered = true;
         data.appendLedger("DECLINED|" + rec.id + "|" + actor.getName());
         core.annals("INSTRUMENT", rec.recipientName + " declined " + rec.senderName + "'s "

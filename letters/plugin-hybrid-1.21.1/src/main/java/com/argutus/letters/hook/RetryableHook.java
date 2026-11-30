@@ -1,6 +1,7 @@
 package com.argutus.letters.hook;
 
 /**
+ * §L1 / §L16 (install-order independence, the interlock seams) +
  * Audit 2026-11-28 HIGH-1 — the contract the hook retry driver drives,
  * copied from the proven ArgutusNPCs 1.4.2 pattern (RetryableHook +
  * HookRetryDriver). Every hook in this package implements it with the

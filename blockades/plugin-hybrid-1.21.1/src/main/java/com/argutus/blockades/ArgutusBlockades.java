@@ -12,7 +12,7 @@ import org.bukkit.plugin.java.JavaPlugin;
 import java.util.UUID;
 
 /**
- * ArgutusBlockades 1.0.2 - naval blockades for the Argutus stack
+ * ArgutusBlockades - naval blockades for the Argutus stack
  * (SPEC B1-B14, rulings R67-R72). One war action inside a declared
  * war: a fleet commitment against an enemy port. Geography is the
  * gate - no port, no blockade; no fleet, no blockade.

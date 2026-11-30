@@ -8,14 +8,20 @@ import java.util.UUID;
 import java.util.logging.Logger;
 
 /**
- * Vault economy (softdepend) — player-balance money for Justice: fines,
- * bail, bounties, commutation purchases and wrongful-conviction
- * compensation that land on a player rather than a faction treasury.
- * House pattern from ArgutusFaith. Offline-player safe throughout
- * (Bukkit.getOfflinePlayer), so offline prisoners can still be fined,
- * bailed and compensated. Without Vault, available() is false,
- * balances read 0 and money moves report false — treasury-side flows
- * (FactionsHook) still work.
+ * Vault economy (softdepend) - player-balance money for Blockades:
+ * the one personal payment in this plugin, the R72 runner premium
+ * paid to a runner who gets cargo through (BlockadesManager
+ * .resolveRun), which lands on the runner personally rather than
+ * in any treasury. House pattern from ArgutusFaith. Offline-player
+ * safe throughout (Bukkit.getOfflinePlayer), so a runner who has
+ * logged off still gets paid. Without Vault, available() is false,
+ * balances read 0 and money moves report false - treasury-side
+ * flows (FactionsHook) still work, and an unpayable premium is
+ * logged as delivered unpaid (the HookLatch claimable rule).
+ *
+ * (1.0.11: this header previously described Justice's fines and
+ * bail - a copy-paste from that plugin's VaultHook. Corrected to
+ * what this class actually serves; no code changed.)
  */
 public final class VaultHook implements RetryableHook {
     private final Logger logger;

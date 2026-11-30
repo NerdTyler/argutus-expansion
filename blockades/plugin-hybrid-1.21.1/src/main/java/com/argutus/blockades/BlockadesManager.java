@@ -6,6 +6,7 @@ import com.argutus.blockades.hook.JusticeHook;
 import com.argutus.blockades.hook.NpcsHook;
 import com.argutus.blockades.hook.VaultHook;
 import com.argutus.blockades.logic.BlockadeMath;
+import com.argutus.blockades.logic.HookLatch;
 import com.argutus.blockades.model.BlockadeRecord;
 import com.argutus.blockades.model.BuyoffOffer;
 import com.argutus.blockades.model.RunRec;
@@ -17,11 +18,14 @@ import org.bukkit.plugin.java.JavaPlugin;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -121,7 +125,7 @@ public final class BlockadesManager {
 
     /** E of ONE commitment: pooled hulls sum into the single ShipMath input (R69). -1 = no data. */
     public double effectivenessOf(BlockadeRecord r) {
-        if (r == null || !"ACTIVE".equals(r.state) && !"DECAYING".equals(r.state)) return 0;
+        if (r == null || !r.onStation()) return 0;
         int guards = npcs.portGuards(r.targetPortId);
         if (guards < 0) guards = 0;
         double e = npcs.effectiveness(r.fundedShips(), guards);
@@ -177,6 +181,28 @@ public final class BlockadesManager {
     public record CommitResult(boolean ok, String message, BlockadeRecord record) {}
 
     /**
+     * Berthed ships indexed by id (1.0.11): the commit-family
+     * resolution loops used to re-scan the berthed list for every
+     * requested id, with a stream scan of the already-resolved
+     * commits inside that - O(ids x berthed x commits). First entry
+     * wins on a duplicate id, exactly as the first-match loops
+     * resolved; callers keep a resolved-id set with the same
+     * first-occurrence-wins dedupe the stream check performed.
+     */
+    private static Map<String, NpcsHook.ShipInfo> berthedById(List<NpcsHook.ShipInfo> berthed) {
+        Map<String, NpcsHook.ShipInfo> byId = new LinkedHashMap<>();
+        for (NpcsHook.ShipInfo s : berthed) byId.putIfAbsent(s.id(), s);
+        return byId;
+    }
+
+    /** Ship ids already committed in a record, as a lookup set (1.0.11 - the pickers/manager membership test). */
+    private static Set<String> committedShipIds(BlockadeRecord r) {
+        Set<String> ids = new HashSet<>();
+        for (BlockadeRecord.ShipCommit c : r.ships) ids.add(c.shipId);
+        return ids;
+    }
+
+    /**
      * Commit a blockade (B3). shipIds are resolved against the
      * committer's berthed armed fleet PLUS any allied contributors'
      * hulls when pooled (R69: the caller passes contributor ships
@@ -201,13 +227,17 @@ public final class BlockadesManager {
 
         // Resolve requested hulls from the actor's berthed fleet (own + R70 mercenary).
         List<NpcsHook.ShipInfo> berthed = npcs.berthedArmedShips(actor.id());
+        Map<String, NpcsHook.ShipInfo> berthedIndex = berthedById(berthed);
         List<BlockadeRecord.ShipCommit> commits = new ArrayList<>();
         List<Integer> tiers = new ArrayList<>();
-        for (String id : shipIds) for (NpcsHook.ShipInfo s : berthed)
-            if (s.id().equals(id) && commits.stream().noneMatch(c -> c.shipId.equals(id))) {
+        Set<String> resolved = new HashSet<>();
+        for (String id : shipIds) {
+            NpcsHook.ShipInfo s = berthedIndex.get(id);
+            if (s != null && resolved.add(id)) {
                 commits.add(new BlockadeRecord.ShipCommit(s.id(), s.name(), s.tier(), actor.id(), s.mercenary()));
                 tiers.add(s.tier());
             }
+        }
 
         int requiredCrew = BlockadeMath.crewFor(tiers, crewPerShip());
         int crew = npcs.enlistedCrewAvailable(actor.id());
@@ -258,6 +288,28 @@ public final class BlockadesManager {
                 + String.format(Locale.US, "%.0f", BlockadeMath.upkeepFor(tiers, upkeepPerShip())) + ".", r);
     }
 
+    /** The B3 bill for a prospective commit - computed ONCE here so the GUI confirm screen and the text commit's bill step print the same numbers (parity V6). effectiveness < 0 = no data. */
+    public record CommitBill(List<String> shipNames, List<Integer> tiers, int crew, int transitDays,
+                             double upkeepPerDay, double effectiveness) {}
+
+    public CommitBill commitBill(FactionsHook.FactionInfo actor, String targetPortId, List<String> shipIds) {
+        Map<String, NpcsHook.ShipInfo> berthed = berthedById(npcs.berthedArmedShips(actor.id()));
+        List<String> names = new ArrayList<>();
+        List<Integer> tiers = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (String id : shipIds) {
+            NpcsHook.ShipInfo s = berthed.get(id);
+            if (s != null && seen.add(id)) { names.add(s.name()); tiers.add(s.tier()); }
+        }
+        int guards = Math.max(0, npcs.portGuards(targetPortId));
+        double e = npcs.effectiveness(tiers.size(), guards);
+        int hops = Math.max(1, npcs.seaHops(npcs.homePortId(actor.id()), targetPortId));
+        return new CommitBill(names, tiers,
+                BlockadeMath.crewFor(tiers, crewPerShip()),
+                BlockadeMath.transitDays(hops, cfgI("blockade.transit-days-per-hop", 1)),
+                BlockadeMath.upkeepFor(tiers, upkeepPerShip()), e);
+    }
+
     /** B8.1 sibling order: REINFORCE an existing commitment with more berthed hulls (same transit rules). */
     public CommitResult reinforce(UUID issuerPlayer, FactionsHook.FactionInfo actor, String targetPortId, List<String> shipIds) {
         BlockadeRecord r = null;
@@ -265,13 +317,16 @@ public final class BlockadesManager {
         if (r == null) return new CommitResult(false, "Your faction holds no blockade against that port.", null);
         if (issuerPlayer != null && !actor.hasCommandRank(issuerPlayer))
             return new CommitResult(false, "Only your leader or a command-rank officer may reinforce a fleet (B10).", null);
-        List<NpcsHook.ShipInfo> berthed = npcs.berthedArmedShips(actor.id());
+        Map<String, NpcsHook.ShipInfo> berthed = berthedById(npcs.berthedArmedShips(actor.id()));
+        Set<String> committed = committedShipIds(r);
         int added = 0;
-        for (String id : shipIds) for (NpcsHook.ShipInfo s : berthed)
-            if (s.id().equals(id) && r.ships.stream().noneMatch(c -> c.shipId.equals(id))) {
+        for (String id : shipIds) {
+            NpcsHook.ShipInfo s = berthed.get(id);
+            if (s != null && committed.add(id)) {
                 r.ships.add(new BlockadeRecord.ShipCommit(s.id(), s.name(), s.tier(), actor.id(), s.mercenary()));
                 added++;
             }
+        }
         if (added == 0) return new CommitResult(false, "None of those ships are berthed, armed and uncommitted (B2.3).", null);
         save();
         gazette("BLOCKADE REINFORCED: " + actor.name() + " adds " + added + " hull(s) off " + r.targetPortName + ".");
@@ -291,19 +346,120 @@ public final class BlockadesManager {
         return new CommitResult(true, "Blockade recalled - the fleet sails home.", r);
     }
 
-    /** Withdraw one contributor's hulls from a pooled commitment (B2 pool rule: any ally may withdraw its own hulls at will). */
-    public CommitResult withdrawContribution(UUID issuerPlayer, FactionsHook.FactionInfo actor, String targetPortId) {
-        for (BlockadeRecord r : data.openAgainstPort(targetPortId)) {
-            if (!r.open() || !r.contributors().contains(actor.id()) || r.blockader.equals(actor.id())) continue;
-            if (issuerPlayer != null && !actor.hasCommandRank(issuerPlayer))
-                return new CommitResult(false, "Only your leader or a command-rank officer may withdraw hulls (B10).", null);
-            r.ships.removeIf(s -> actor.id().equals(s.contributor));
-            if (r.fundedShips() == 0) closeRecord(r, "recalled");
-            save();
-            gazette("POOL WITHDRAWAL: " + actor.name() + " withdraws its hulls from the blockade of " + r.targetPortName + ".");
-            return new CommitResult(true, "Your hulls withdraw from the pooled blockade.", r);
+    /** Every pooled record at a port that another faction may join: open, pooled, not the actor's own (N1). */
+    static List<BlockadeRecord> poolsAt(List<BlockadeRecord> records, UUID actorId, String targetPortId) {
+        List<BlockadeRecord> out = new ArrayList<>();
+        for (BlockadeRecord x : records)
+            if (x.open() && x.pooled && x.targetPortId.equals(targetPortId) && !x.blockader.equals(actorId)) out.add(x);
+        return out;
+    }
+
+    /**
+     * The pooled record at a port that another faction may join or
+     * leave: open, pooled, not the actor's own - and ONLY when it is
+     * the one such record. Separate wars can pool against the same
+     * port (B2), and a bare port then names no record: null, never a
+     * silent last match (N1).
+     */
+    static BlockadeRecord poolAt(List<BlockadeRecord> records, UUID actorId, String targetPortId) {
+        List<BlockadeRecord> all = poolsAt(records, actorId, targetPortId);
+        return all.size() == 1 ? all.get(0) : null;
+    }
+
+    /** Every open record at a port the actor's faction contributes hulls to without holding it (N1). */
+    static List<BlockadeRecord> contributionsAt(List<BlockadeRecord> records, UUID actorId, String targetPortId) {
+        List<BlockadeRecord> out = new ArrayList<>();
+        for (BlockadeRecord x : records)
+            if (x.open() && x.targetPortId.equals(targetPortId) && !x.blockader.equals(actorId)
+                    && x.contributors().contains(actorId)) out.add(x);
+        return out;
+    }
+
+    /** Candidate pools named by issuer, for ambiguity refusals (N1). */
+    private String poolNames(List<BlockadeRecord> pools) {
+        List<String> parts = new ArrayList<>();
+        for (BlockadeRecord r : pools) if (!parts.contains(nameOf(r.blockader))) parts.add(nameOf(r.blockader));
+        return String.join(", ", parts);
+    }
+
+    /**
+     * R69: an ally fighting the SAME war against the port's owner adds
+     * its own berthed hulls to a pooled commitment another ally issued.
+     * Gates mirror reinforce (B10 command rank; berthed, armed,
+     * uncommitted hulls) plus the pool's own law: the record must be
+     * an open pool, and pooling never crosses wars - the contributor
+     * must be a belligerent in the record's war. Upkeep for the added
+     * hulls bills the contributor (the daily cycle splits by hull).
+     *
+     * N1: this overload acts on THE record given - the one the caller
+     * picked (the hub's pool detail, the text leg's resolved target) -
+     * never on a port re-resolution.
+     */
+    public CommitResult contribute(UUID issuerPlayer, FactionsHook.FactionInfo actor, BlockadeRecord r, List<String> shipIds) {
+        if (actor == null) return new CommitResult(false, "You are not in a faction.", null);
+        if (r == null || !r.open() || !r.pooled || r.blockader.equals(actor.id()))
+            return new CommitResult(false, "No coalition pool is open against that port (R69).", null);
+        if (issuerPlayer != null && !actor.hasCommandRank(issuerPlayer))
+            return new CommitResult(false, "Only your leader or a command-rank officer may contribute hulls (B10).", null);
+        FactionsHook.WarInfo war = factions.warBetween(actor.id(), r.targetFaction);
+        if (war == null || !war.warId().equals(r.warId))
+            return new CommitResult(false, "Pooling never crosses wars - your faction is not a belligerent in that war (R69).", null);
+        Map<String, NpcsHook.ShipInfo> berthed = berthedById(npcs.berthedArmedShips(actor.id()));
+        Set<String> committed = committedShipIds(r);
+        int added = 0;
+        for (String id : shipIds) {
+            NpcsHook.ShipInfo s = berthed.get(id);
+            if (s != null && committed.add(id)) {
+                r.ships.add(new BlockadeRecord.ShipCommit(s.id(), s.name(), s.tier(), actor.id(), s.mercenary()));
+                added++;
+            }
         }
-        return new CommitResult(false, "Your faction contributes no hulls to a pooled blockade of that port.", null);
+        if (added == 0) return new CommitResult(false, "None of those ships are berthed, armed and uncommitted (B2.3).", null);
+        save();
+        gazette("POOL CONTRIBUTION: " + actor.name() + " adds " + added + " hull(s) to the coalition blockade of " + r.targetPortName + ".");
+        return new CommitResult(true, "Contributed " + added + " hull(s) to the pool off " + r.targetPortName + ".", r);
+    }
+
+    /**
+     * Port-addressed contribute (N1): resolves only when exactly one
+     * open pool closes the port; with several (separate wars, B2) it
+     * refuses and names the candidate issuers - never a silent pick.
+     */
+    public CommitResult contribute(UUID issuerPlayer, FactionsHook.FactionInfo actor, String targetPortId, List<String> shipIds) {
+        if (actor == null) return new CommitResult(false, "You are not in a faction.", null);
+        List<BlockadeRecord> pools = poolsAt(data.openAgainstPort(targetPortId), actor.id(), targetPortId);
+        if (pools.isEmpty()) return new CommitResult(false, "No coalition pool is open against that port (R69).", null);
+        if (pools.size() > 1) return new CommitResult(false,
+                "More than one coalition pool closes that port - name the issuer's pool: " + poolNames(pools) + ".", null);
+        return contribute(issuerPlayer, actor, pools.get(0), shipIds);
+    }
+
+    /**
+     * Withdraw one contributor's hulls from THE pooled record given
+     * (B2 pool rule: any ally may withdraw its own hulls at will).
+     * N1: record-exact, like contribute - no port re-resolution.
+     */
+    public CommitResult withdrawContribution(UUID issuerPlayer, FactionsHook.FactionInfo actor, BlockadeRecord r) {
+        if (actor == null) return new CommitResult(false, "You are not in a faction.", null);
+        if (r == null || !r.open() || !r.contributors().contains(actor.id()) || r.blockader.equals(actor.id()))
+            return new CommitResult(false, "Your faction contributes no hulls to that pooled blockade.", null);
+        if (issuerPlayer != null && !actor.hasCommandRank(issuerPlayer))
+            return new CommitResult(false, "Only your leader or a command-rank officer may withdraw hulls (B10).", null);
+        r.ships.removeIf(s -> actor.id().equals(s.contributor));
+        if (r.fundedShips() == 0) closeRecord(r, "recalled");
+        save();
+        gazette("POOL WITHDRAWAL: " + actor.name() + " withdraws its hulls from the blockade of " + r.targetPortName + ".");
+        return new CommitResult(true, "Your hulls withdraw from the pooled blockade.", r);
+    }
+
+    /** Port-addressed withdraw (N1): unique contribution or a named refusal - never the first record in a list. */
+    public CommitResult withdrawContribution(UUID issuerPlayer, FactionsHook.FactionInfo actor, String targetPortId) {
+        if (actor == null) return new CommitResult(false, "You are not in a faction.", null);
+        List<BlockadeRecord> mine = contributionsAt(data.openAgainstPort(targetPortId), actor.id(), targetPortId);
+        if (mine.isEmpty()) return new CommitResult(false, "Your faction contributes no hulls to a pooled blockade of that port.", null);
+        if (mine.size() > 1) return new CommitResult(false,
+                "Your faction contributes to more than one pool at that port - name the issuer's pool: " + poolNames(mine) + ".", null);
+        return withdrawContribution(issuerPlayer, actor, mine.get(0));
     }
 
     private void closeRecord(BlockadeRecord r, String reason) {
@@ -314,11 +470,35 @@ public final class BlockadesManager {
 
     // ------------------------------------------------------------ B8.1 break
 
-    public CommitResult breakBlockade(UUID issuerPlayer, FactionsHook.FactionInfo actor, String targetPortId,
+    /** Every open record closing one of the actor's own ports at a port id (PD-1). */
+    static List<BlockadeRecord> blockadesAt(List<BlockadeRecord> records, UUID targetFaction, String targetPortId) {
+        List<BlockadeRecord> out = new ArrayList<>();
+        for (BlockadeRecord x : records)
+            if (x.open() && x.targetFaction.equals(targetFaction) && x.targetPortId.equals(targetPortId)) out.add(x);
+        return out;
+    }
+
+    /**
+     * The one record closing the actor's port - ONLY when unique.
+     * Separate wars can close the same port at once (B2), and a bare
+     * port then names no record: null, never a silent last match (PD-1).
+     */
+    static BlockadeRecord blockadeAt(List<BlockadeRecord> records, UUID targetFaction, String targetPortId) {
+        List<BlockadeRecord> all = blockadesAt(records, targetFaction, targetPortId);
+        return all.size() == 1 ? all.get(0) : null;
+    }
+
+    /**
+     * PD-1: break THE record given - the one the caller picked (the
+     * hub's theirs-detail, the text leg's resolved target) - never a
+     * port re-resolution. The record must be an open blockade of one
+     * of the actor's own ports.
+     */
+    public CommitResult breakBlockade(UUID issuerPlayer, FactionsHook.FactionInfo actor, BlockadeRecord r,
                                       int breakerShips, boolean leaderSails, boolean officerSails) {
-        BlockadeRecord r = null;
-        for (BlockadeRecord x : data.openAgainst(actor.id())) if (x.targetPortId.equals(targetPortId)) r = x;
-        if (r == null) return new CommitResult(false, "No blockade closes that port of yours.", null);
+        if (actor == null) return new CommitResult(false, "You are not in a faction.", null);
+        if (r == null || !r.open() || !actor.id().equals(r.targetFaction))
+            return new CommitResult(false, "No blockade closes that port of yours.", null);
         if (issuerPlayer != null && !actor.hasCommandRank(issuerPlayer))
             return new CommitResult(false, "Only your leader or a command-rank officer may dispatch a BREAK BLOCKADE operation (B10).", null);
         double presence = BlockadeMath.presenceBonus(leaderSails, officerSails);
@@ -343,6 +523,22 @@ public final class BlockadesManager {
         }
     }
 
+    /**
+     * Port-addressed break (PD-1): resolves only when exactly one
+     * open record closes the port; with several (separate wars, B2)
+     * it refuses and names the candidate blockaders - never a
+     * silent last match.
+     */
+    public CommitResult breakBlockade(UUID issuerPlayer, FactionsHook.FactionInfo actor, String targetPortId,
+                                      int breakerShips, boolean leaderSails, boolean officerSails) {
+        if (actor == null) return new CommitResult(false, "You are not in a faction.", null);
+        List<BlockadeRecord> at = blockadesAt(data.openAgainst(actor.id()), actor.id(), targetPortId);
+        if (at.isEmpty()) return new CommitResult(false, "No blockade closes that port of yours.", null);
+        if (at.size() > 1) return new CommitResult(false,
+                "More than one fleet closes that port - name the blockader whose fleet to break: " + poolNames(at) + ".", null);
+        return breakBlockade(issuerPlayer, actor, at.get(0), breakerShips, leaderSails, officerSails);
+    }
+
     // ------------------------------------------------------------ B8.4 buy-off (R68)
 
     public CommitResult offerBuyoff(FactionsHook.FactionInfo offerer, UUID blockaderId, String targetPortId,
@@ -351,7 +547,10 @@ public final class BlockadesManager {
         for (BlockadeRecord x : data.openAgainstPort(targetPortId))
             if (x.targetFaction.equals(offerer.id()) && x.blockader.equals(blockaderId)) r = x;
         if (r == null) return new CommitResult(false, "That faction holds no blockade against that port of yours.", null);
-        if (amount <= 0) return new CommitResult(false, "An indemnity must be a positive amount.", null);
+        // 1.0.10 (audit NEW-1): judged through BlockadeMath.amountSane - a bare
+        // `amount <= 0` lets NaN through (the comparison is false for NaN),
+        // and the balance check below is false for NaN too.
+        if (!BlockadeMath.amountSane(amount)) return new CommitResult(false, "An indemnity must be a positive amount.", null);
         if (factions.balanceOf(offerer.id()) < amount)
             return new CommitResult(false, "Your treasury cannot cover that indemnity.", null);
         BuyoffOffer o = new BuyoffOffer();
@@ -379,7 +578,7 @@ public final class BlockadesManager {
         if (issuerPlayer != null && !actor.hasCommandRank(issuerPlayer))
             return new CommitResult(false, "Only your leader or a command-rank officer may accept a buy-off (B10).", null);
         // HIGH-5 idempotency FIRST: a reloaded already-accepted offer never pays twice.
-        if (com.argutus.blockades.logic.HookLatch.alreadyAccepted(BlockadeMath.OfferState.valueOf(o.status)))
+        if (HookLatch.alreadyAccepted(BlockadeMath.OfferState.valueOf(o.status)))
             return new CommitResult(true, "That buy-off was already accepted - the indemnity is not paid twice.", data.byId(o.blockadeId));
         BlockadeMath.OfferState st = BlockadeMath.offerStateOnDay(
                 BlockadeMath.OfferState.valueOf(o.status), today(), o.expiresDay);
@@ -388,6 +587,11 @@ public final class BlockadesManager {
             save();
             return new CommitResult(false, "That offer can no longer be accepted (status " + o.status + ").", null);
         }
+        // 1.0.10 (audit NEW-1): an offer persisted by a pre-1.0.10 build could
+        // carry a non-finite amount the creation gate now refuses - it must
+        // never reach the transfer below.
+        if (!BlockadeMath.amountSane(o.amount))
+            return new CommitResult(false, "That offer's amount is not a real amount - it cannot be accepted.", null);
         BlockadeRecord r = data.byId(o.blockadeId);
         if (r == null || !r.open()) return new CommitResult(false, "The blockade that offer names is already gone.", null);
         // HIGH-5: persist the accepted state BEFORE the transfer commits, so a crash
@@ -425,6 +629,34 @@ public final class BlockadesManager {
         return new CommitResult(true, "Offer declined - the blockade stands. A refusal leaves no record against you but the offer itself (B8.4).", null);
     }
 
+    /**
+     * 1.0.8 (GUI-flow S6/L2): the offerer withdraws a standing offer.
+     * Offers are never escrowed - the balance is checked when the
+     * offer is made and again at acceptance - so a retract moves NO
+     * money; it only closes the standing promise. Offerer-only, B10
+     * rank-gated like accept/decline, PENDING-only (an expired offer
+     * is first settled to EXPIRED, the same lazy settlement accept
+     * performs). Quiet like decline: no gazette line.
+     */
+    public CommitResult retractOffer(UUID issuerPlayer, FactionsHook.FactionInfo actor, String offerId) {
+        BuyoffOffer o = data.offerById(offerId);
+        if (o == null) return new CommitResult(false, "No such offer.", null);
+        if (actor == null || !o.fromFaction.equals(actor.id()))
+            return new CommitResult(false, "That offer is not yours to retract.", null);
+        if (issuerPlayer != null && !actor.hasCommandRank(issuerPlayer))
+            return new CommitResult(false, "Only your leader or a command-rank officer may retract a buy-off (B10).", null);
+        BlockadeMath.OfferState st = BlockadeMath.offerStateOnDay(
+                BlockadeMath.OfferState.valueOf(o.status), today(), o.expiresDay);
+        o.status = st.name();
+        if (!BlockadeMath.offerRetractable(st)) {
+            save();
+            return new CommitResult(false, "That offer can no longer be retracted (status " + o.status + ").", null);
+        }
+        o.status = "RETRACTED";
+        save();
+        return new CommitResult(true, "Offer " + o.id + " retracted - it bound nobody and nothing was escrowed, so nothing moves (R68).", null);
+    }
+
     public List<BuyoffOffer> offersFor(UUID factionId) {
         List<BuyoffOffer> out = new ArrayList<>();
         for (BuyoffOffer o : data.offers)
@@ -450,6 +682,12 @@ public final class BlockadesManager {
      */
     public RunResult resolveRun(String runnerKey, String runnerName, boolean playerRun, UUID runnerPlayer,
                                 String targetPortId, int tier, double cargoValue, double roll) {
+        // 1.0.10 (audit NEW-1): the cargo is an amount like any other - a
+        // non-finite or non-positive value names no real cargo, and
+        // premiumPayout propagates NaN (Math.max(0, NaN) is NaN) into the
+        // treasury draw below. Refused before any record is written.
+        if (!BlockadeMath.amountSane(cargoValue))
+            return new RunResult(false, 0, "That cargo value is not a real amount - nothing was risked.");
         List<BlockadeRecord> open = data.openAgainstPort(targetPortId);
         if (open.isEmpty()) return new RunResult(false, 0, "No blockade closes that port - the cargo sails as ordinary trade, no premium.");
         BlockadeRecord strongest = null;
@@ -489,8 +727,9 @@ public final class BlockadesManager {
                     else plugin.getLogger().warning("Blockades runner premium: Vault deposit failed for " + runnerName
                             + " - premium zeroed and logged unpaid, treasury refunded.");
                 }
-                if (!com.argutus.blockades.logic.HookLatch.premiumClaimable(funded, deposited)) rec.premiumPaid = 0;
-                msg = com.argutus.blockades.logic.HookLatch.premiumClaimable(funded, deposited)
+                boolean claimable = HookLatch.premiumClaimable(funded, deposited);
+                if (!claimable) rec.premiumPaid = 0;
+                msg = claimable
                         ? "THROUGH: your cargo sells at the scarcity premium - " + String.format(Locale.US, "%.0f", payout) + " paid to you personally."
                         : "THROUGH - but the port's buyers cannot cover the premium today; the cargo is logged as delivered unpaid.";
             } else {
@@ -540,10 +779,14 @@ public final class BlockadesManager {
         UUID blockader;
         try { blockader = UUID.fromString(blockaderUuid); } catch (IllegalArgumentException e) { return 0; }
         List<BlockadeRecord> lifted = data.liftForWar(warId, blockader, today());
+        // 1.0.10 (audit NEW-1): the indemnity is informational only (Factions
+        // moves the money itself), but a non-finite value would print as one -
+        // an unusable figure reads as no indemnity recorded.
+        double shownIndemnity = Double.isFinite(indemnity) ? indemnity : 0;
         for (BlockadeRecord r : lifted) {
             gazette("BLOCKADE LIFTED - SETTLEMENT: " + nameOf(r.blockader) + "'s fleet sails home from "
                     + r.targetPortName + " under the LIFT BLOCKADE settlement term"
-                    + (indemnity > 0 ? " (indemnity " + String.format(Locale.US, "%.0f", indemnity)
+                    + (shownIndemnity > 0 ? " (indemnity " + String.format(Locale.US, "%.0f", shownIndemnity)
                         + " recorded - Factions settles it between the treasuries)." : "."));
         }
         if (!lifted.isEmpty()) save();
@@ -588,7 +831,7 @@ public final class BlockadesManager {
             try {
                 ZoneId zone = ZoneId.of(cfgS("timezone", "America/Detroit"));
                 LocalTime reset = LocalTime.parse(cfgS("daily-reset-time", "04:00"));
-                var nowZ = java.time.ZonedDateTime.now(zone);
+                var nowZ = ZonedDateTime.now(zone);
                 String todayStr = LocalDate.now(zone).toString();
                 if (!todayStr.equals(data.lastDailyDate) && !nowZ.toLocalTime().isBefore(reset)) {
                     // MED-7: stamp the watermark ONLY after the cycle body succeeds.
@@ -663,7 +906,6 @@ public final class BlockadesManager {
     private void dailyUpkeepAndDecay(long day) {
         for (BlockadeRecord r : data.blockades) {
             if (!r.open() || "TRANSIT".equals(r.state) && day < r.committedDay) continue;
-            if (!r.open()) continue;
             Map<UUID, List<BlockadeRecord.ShipCommit>> byContributor = new LinkedHashMap<>();
             for (BlockadeRecord.ShipCommit s : r.ships)
                 if (s.funded && s.contributor != null) byContributor.computeIfAbsent(s.contributor, k -> new ArrayList<>()).add(s);
@@ -720,12 +962,22 @@ public final class BlockadesManager {
      * invariant). A neutral caught running today accrues none.
      */
     private void dailyGrievance(long day) {
+        // 1.0.11 (code-quality pass): today's caught runner keys are
+        // collected ONCE. The runs list is the whole server history
+        // and is never pruned; the old shape re-scanned all of it for
+        // every (record x neutral) pair - measured at 20k historical
+        // runs / 30 records / 10 neutrals: ~393 ms per cycle step for
+        // the scan alone, vs ~14 ms hoisted (identical results; the
+        // per-pair test is unchanged, only its input list shrank to
+        // the runs that can possibly match).
+        List<String> caughtTodayKeys = new ArrayList<>();
+        for (RunRec run : data.runs) if (run.day == day && run.caught) caughtTodayKeys.add(run.runnerKey);
         for (BlockadeRecord r : data.blockades) {
-            if (!r.open() || !"ACTIVE".equals(r.state) && !"DECAYING".equals(r.state)) continue;
+            if (!r.open() || !r.onStation()) continue;
             for (UUID neutral : npcs.neutralOperatorsAt(r.targetPortId, r.targetFaction, r.blockader)) {
                 boolean caughtToday = false;
-                for (RunRec run : data.runs)
-                    if (run.day == day && run.caught && run.runnerKey.contains(neutral.toString())) caughtToday = true;
+                for (String key : caughtTodayKeys)
+                    if (key.contains(neutral.toString())) { caughtToday = true; break; }
                 int accrual = BlockadeMath.grievanceAccrual(true, caughtToday, cfgI("blockade.neutral-grievance-per-day", 1));
                 if (accrual > 0) {
                     String key = BlockadeData.grievanceKey(neutral, r.blockader);

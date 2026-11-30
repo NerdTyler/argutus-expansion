@@ -4,6 +4,7 @@ import org.bukkit.configuration.file.YamlConfiguration;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -39,8 +40,8 @@ public final class BlockadeStore {
         for (Map.Entry<String, Object> e : d.toMap().entrySet()) y.set(e.getKey(), e.getValue());
         file.getParentFile().mkdirs();
         // MED-8: write to a temp file in the same directory, then atomic rename over the live file.
-        java.nio.file.Path target = file.toPath();
-        java.nio.file.Path temp = AtomicFiles.tempFor(target);
+        Path target = file.toPath();
+        Path temp = AtomicFiles.tempFor(target);
         y.save(temp.toFile());
         AtomicFiles.moveAtomically(temp, target);
     }

@@ -10,7 +10,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.UUID;
 
 /**
  * The whole Letters state as a pure in-memory model (no Bukkit types)
@@ -93,16 +92,6 @@ public final class LettersData {
     public List<LetterRec> inTransit() {
         List<LetterRec> out = new ArrayList<>();
         for (LetterRec r : letters) if ("IN_TRANSIT".equals(r.state) || "INTERCEPTED_READ".equals(r.state)) out.add(r);
-        return out;
-    }
-
-    public List<LetterRec> deliveredTo(String recipientKey, UUID recipientFaction) {
-        List<LetterRec> out = new ArrayList<>();
-        for (LetterRec r : letters) {
-            if (!"DELIVERED".equals(r.state)) continue;
-            if (recipientKey != null && recipientKey.equals(r.recipientKey)) out.add(r);
-            else if (recipientFaction != null && recipientFaction.equals(r.recipientFaction)) out.add(r);
-        }
         return out;
     }
 

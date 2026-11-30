@@ -196,9 +196,30 @@ public final class BlockadeMath {
         return Math.min(0.12, b);
     }
 
+    // ------------------------------------------------------------ amounts (1.0.10)
+
+    /**
+     * 1.0.10 (shipped-code audit NEW-1): the ONE sanity rule for a
+     * player-named amount. Double.parseDouble accepts "NaN" and
+     * "Infinity", and NaN slips past the obvious guards - both
+     * `amount <= 0` and `balance < amount` are false for NaN - so
+     * finiteness is judged explicitly here, and the manager's
+     * amount gates (offerBuyoff, resolveRun, acceptOffer) judge
+     * through this method, closing both legs at the layer they
+     * share. A sane amount is finite and positive.
+     */
+    public static boolean amountSane(double amount) {
+        return Double.isFinite(amount) && amount > 0;
+    }
+
     // ------------------------------------------------------------ B8.4 buy-off state machine (R68)
 
-    public enum OfferState { PENDING, ACCEPTED, DECLINED, EXPIRED }
+    public enum OfferState { PENDING, ACCEPTED, DECLINED, EXPIRED, RETRACTED }
+
+    /** 1.0.8 (S6): an offer may be retracted ONLY by its offerer and ONLY while PENDING - the state half of the retract gate. */
+    public static boolean offerRetractable(OfferState state) {
+        return state == OfferState.PENDING;
+    }
 
     /** An offer can be accepted only while PENDING and unexpired. Acceptance is a free act - nothing here compels it. */
     public static boolean offerAcceptable(OfferState state, long today, long expiresDay) {

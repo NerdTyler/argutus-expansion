@@ -1,5 +1,7 @@
 package com.argutus.letters.logic;
 
+import com.argutus.letters.model.LetterRec;
+
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -62,6 +64,23 @@ public final class LetterRules {
     public static boolean isTerminal(State s) {
         return s == State.DELIVERED || s == State.SEIZED || s == State.LOST
                 || s == State.RETURNED || s == State.EXPIRED;
+    }
+
+    /**
+     * The §L8.2 fog — the state a reader may be SHOWN. An intercepted-
+     * and-read letter presents as plainly IN_TRANSIT on every reader-
+     * facing surface: the interception is a fact the record keeps, not
+     * one it tells. Every other state presents as itself. This is the
+     * ONE home of the rule (1.0.4): the shared read (LettersManager)
+     * presents through it, so the GUI board and the text list/read can
+     * never disagree about what a letter's state says. Since 1.0.8
+     * the ARCHIVE presents through here too — its raw-state printing
+     * was the fog's last breach (audit-fix NEW-2: a sender watching
+     * the archive saw INTERCEPTED_READ verbatim). The admin trace is
+     * now the one surface that prints the raw record.
+     */
+    public static String presentedState(String rawState) {
+        return "INTERCEPTED_READ".equals(rawState) ? "IN_TRANSIT" : rawState;
     }
 
     // ------------------------------------------------------------ the two-channel law (§L0, §L15)
@@ -157,5 +176,133 @@ public final class LetterRules {
     public static boolean offerExpired(long dispatchMillis, long nowMillis, int expiryDays, State state, boolean answered) {
         if (answered || state == null) return false;
         return nowMillis - dispatchMillis >= Math.max(1, expiryDays) * LetterMath.DAY_MILLIS;
+    }
+
+    // ------------------------------------------------------------ parity gates (§L14, 1.0.2)
+    //
+    // INTERFACE LAW: a gate that exists on one leg exists for BOTH legs,
+    // so every eligibility predicate lives HERE (pure, over plain values)
+    // and LettersManager wraps it with the live hook lookups. Neither the
+    // hub nor the command re-derives a gate of its own — the 1.0.1 code
+    // kept the countersign/decline gates in the command class only, which
+    // is exactly how a new GUI leg would have silently dropped them.
+    //
+    // Ranks are Factions' rankOf values for the viewer in the letter's
+    // recipient / sender faction (-1 when not a member or no hook):
+    // recipient-side party is rank >= 2 (officers read the faction's
+    // mail), sender-side party is rank >= 1 (any member owns the
+    // faction's drafts).
+
+    /** Recipient-side party: the addressee personally, or an officer of the recipient faction. */
+    public static boolean recipientParty(String viewerKey, int recipientRank, LetterRec r) {
+        if (r == null || viewerKey == null) return false;
+        return viewerKey.equals(r.recipientKey) || recipientRank >= 2;
+    }
+
+    /** Sender-side party: the sender personally, or any member of the sender faction. */
+    public static boolean senderParty(String viewerKey, int senderRank, LetterRec r) {
+        if (r == null || viewerKey == null) return false;
+        return viewerKey.equals(r.senderKey) || senderRank >= 1;
+    }
+
+    /** A party to the letter at all — either side. The one filter the inbox,
+     *  the in-transit board, the archive and the read gate all share. */
+    public static boolean partyTo(String viewerKey, int recipientRank, int senderRank, LetterRec r) {
+        return recipientParty(viewerKey, recipientRank, r) || senderParty(viewerKey, senderRank, r);
+    }
+
+    /** §L10.1: the countersign is the RECIPIENT's seal — recipient-side
+     *  party AND not sender-side party. The sender-side exclusion is
+     *  judged by senderParty, NEVER by key equality against
+     *  r.senderKey: for faction mail the sender key is "faction:<uuid>",
+     *  which no player key can ever equal, so the 1.0.7 predicate's
+     *  `!viewerKey.equals(r.senderKey)` could never fire and partyTo
+     *  admitted the sender's own members (audit-fix NEW-1, 1.0.8).
+     *  A member of the sending faction can therefore never countersign
+     *  or decline their own faction's instrument — not even one who
+     *  also holds recipient-side office. (State/answered checks stay
+     *  with the caller: they carry different refusal messages.) */
+    public static boolean countersignGate(String viewerKey, int recipientRank, int senderRank, LetterRec r) {
+        return recipientParty(viewerKey, recipientRank, r) && !senderParty(viewerKey, senderRank, r);
+    }
+
+    /** §L9.2 contents gate (1.0.8, audit-fix NEW-2): who may read a
+     *  letter's CONTENTS (terms, body, ultimatum deadline). The sender
+     *  side reads its own words at any state — a draft is the author's
+     *  desk, and a letter on the road is still the author's text. The
+     *  RECIPIENT side reads contents only once the letter is
+     *  DELIVERED: delivery is the moment the letter arrives (§L6.4),
+     *  and before it the recipient side holds no copy — not in the
+     *  archive, not by id. The gate is tier-blind: the road is the
+     *  road at every tier. Non-parties read nothing, as before. */
+    public static boolean contentReadable(String viewerKey, int recipientRank, int senderRank, LetterRec r) {
+        if (r == null) return false;
+        if (senderParty(viewerKey, senderRank, r)) return true;
+        return recipientParty(viewerKey, recipientRank, r) && "DELIVERED".equals(r.state);
+    }
+
+    /** §L3 archive membership (1.0.8, audit-fix NEW-2): the archive is
+     *  the Tier 1+ record of FINISHED business — a record belongs when
+     *  it has been archived (the flag is set at Tier 1+ delivery, at
+     *  expiry and at offer lapse) or its state is terminal. A DRAFT
+     *  or a letter still on the road (IN_TRANSIT / INTERCEPTED_READ)
+     *  is never an archive record for either side: the recipient side
+     *  cannot learn of it before delivery, and the sender side
+     *  watches live mail on the outbox / transit boards instead.
+     *  Party membership stays with the caller (the manager's isParty). */
+    public static boolean archiveRecord(LetterRec r) {
+        if (r == null || r.tier < 1) return false;
+        if (r.archived) return true;
+        State st;
+        try { st = State.valueOf(r.state == null ? "" : r.state); }
+        catch (IllegalArgumentException e) { return false; }
+        return isTerminal(st);
+    }
+
+    /** §L8.4: decoys ride with your OWN dispatch — sender-side party only. */
+    public static boolean decoyGate(String viewerKey, int senderRank, LetterRec parent) {
+        return senderParty(viewerKey, senderRank, parent);
+    }
+
+    /** §L3 compose gates, identical on both legs. Returns "" when the
+     *  composition may proceed, else the refusal (the legs' shared wording).
+     *  senderInFaction is pre-resolved by the caller: when Factions is
+     *  absent the caller passes true (degraded mode — no faction to lack). */
+    public static String composeRefusal(boolean senderInFaction, int tier, boolean recipientIsFaction, String instrument) {
+        if (tier >= 1 && !senderInFaction)
+            return "Tier 1+ is sent in a faction's name (§L3) — you are factionless.";
+        if (tier == 2 && !recipientIsFaction && !"RANSOM".equals(instrument))
+            return "Instruments of state are addressed to factions (§L3).";
+        return "";
+    }
+
+    /** §L11 dispatch gate (1.0.6, GUI-flow L3 — the spec-intent fix):
+     *  the dispatch act is the sender party's, and a FACTION's Tier 2
+     *  instrument is dispatched by its LEADER alone (rank 3) — §L14
+     *  describes the outbox as holding "drafted instruments awaiting
+     *  a leader's dispatch", and §L11 makes the dispatch act itself
+     *  the human leader's. leaderGateApplies is pre-resolved by the
+     *  caller (the draft is faction-addressed at Tier 2 and the
+     *  Factions hook is live, so a rank can actually be read); where
+     *  it does not apply, sender-party is the whole gate, exactly as
+     *  before. The rule ALSO requires a faction sender itself
+     *  (senderFaction != null — personal mail carries none), so the
+     *  gate can never reach a personal draft whatever the caller
+     *  passes. senderRank is the viewer's rank in the SENDER faction
+     *  (-1 when unreadable / not a member). */
+    public static boolean dispatchAllowed(String viewerKey, int senderRank, boolean leaderGateApplies, LetterRec r) {
+        if (!senderParty(viewerKey, senderRank, r)) return false;
+        return !(leaderGateApplies && r.senderFaction != null && r.tier >= 2 && senderRank < 3);
+    }
+
+    /** §L4 book adoption (1.0.6, GUI-flow L2): a held written book's
+     *  text is adopted ONLY into a blank page, and the book is
+     *  consumed ONLY when its text was adopted. Where the sender's
+     *  own page is already written, the written page wins and the
+     *  book stays in the sender's hand — a dispatch may never
+     *  silently eat a book whose words it did not use. */
+    public static boolean bookTextAdopted(String existingBody, String bookText) {
+        return (existingBody == null || existingBody.isEmpty())
+                && bookText != null && !bookText.isEmpty();
     }
 }

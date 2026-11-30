@@ -1,5 +1,5 @@
 name: ArgutusBlockades
-version: 1.0.2-hybrid1
+version: 1.0.11-hybrid1
 main: com.argutus.blockades.ArgutusBlockades
 api-version: '1.21'
 author: Gord (for Argutus Gaming)
@@ -8,7 +8,7 @@ softdepend: [ArgutusFactions, ArgutusNpcs, ArgutusCrown, ArgutusJustice, Vault]
 commands:
   blockade:
     description: ArgutusBlockades hub - commit, reinforce, recall, break, buy-off, offers, runners
-    usage: /blockade [help|list|commit|reinforce|recall|break|buyoff|offers|run|admin]
+    usage: /blockade [help|list|commit|reinforce|recall|break|buyoff|offers|run|contribute|withdraw|admin]
     permission: argutusblockades.use
 permissions:
   argutusblockades.use:

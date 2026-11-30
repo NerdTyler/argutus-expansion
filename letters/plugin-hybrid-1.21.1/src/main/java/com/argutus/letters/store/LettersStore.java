@@ -11,6 +11,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /** YAML persistence for LettersData (letters.yml) — house pattern, mirrors JusticeStore.
+ *  §L1: this is the ONLY store Letters writes — the plugin keeps no
+ *  state in any sibling plugin's files.
  *  MED-8 (audit 2026-11-28): save() writes a temp file in the same
  *  directory and atomically renames it over the live file, so a
  *  crash/power-loss mid-save can never corrupt the only copy. */

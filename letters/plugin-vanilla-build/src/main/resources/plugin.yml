@@ -1,5 +1,5 @@
 name: ArgutusLetters
-version: 1.0.1
+version: 1.0.9
 main: com.argutus.letters.ArgutusLetters
 api-version: '1.21'
 author: Gord (for Argutus Gaming)
@@ -8,7 +8,7 @@ softdepend: [ArgutusFactions, ArgutusCore, ArgutusCrown, ArgutusFaith, ArgutusJu
 commands:
   letter:
     description: ArgutusLetters hub - inbox, outbox, in-transit board, archive, composer, seals, mailbox
-    usage: /letter [help|compose|send|inbox|outbox|transit|archive|read|deliver|seal|mailbox|countersign|decline|decoy|desk|admin]
+    usage: /letter [help|compose|send|dispatch|discard|inbox|outbox|transit|archive|read|deliver|seal|mailbox|countersign|decline|decoy|desk|admin]
     permission: argutusletters.use
 permissions:
   argutusletters.use:

@@ -153,6 +153,31 @@ class BlockadeMathTest {
                 BlockadeMath.breakOutcome(9, 8, BlockadeMath.presenceBonus(true, true)));
     }
 
+    // ---- amounts (1.0.10, shipped-code audit NEW-1)
+
+    @Test void saneAmountsAreFiniteAndPositive() {
+        assertTrue(BlockadeMath.amountSane(1));
+        assertTrue(BlockadeMath.amountSane(0.01));
+        assertTrue(BlockadeMath.amountSane(1_000_000));
+        assertTrue(BlockadeMath.amountSane(Double.MAX_VALUE));
+    }
+
+    @Test void nonPositiveAmountsAreInsane() {
+        assertFalse(BlockadeMath.amountSane(0));
+        assertFalse(BlockadeMath.amountSane(-0.01));
+        assertFalse(BlockadeMath.amountSane(-1_000_000));
+    }
+
+    @Test void nonFiniteAmountsAreInsane() {
+        // The audit's hole: Double.parseDouble accepts all three of these,
+        // and NaN passes both `amount <= 0` and `balance < amount` as false.
+        assertFalse(BlockadeMath.amountSane(Double.NaN));
+        assertFalse(BlockadeMath.amountSane(Double.POSITIVE_INFINITY));
+        assertFalse(BlockadeMath.amountSane(Double.NEGATIVE_INFINITY));
+        assertFalse(BlockadeMath.amountSane(Double.parseDouble("NaN")));
+        assertFalse(BlockadeMath.amountSane(Double.parseDouble("Infinity")));
+    }
+
     // ---- B9 grievance asymmetry (B13 test 6, pure half)
 
     @Test void grievanceAsymmetry() {

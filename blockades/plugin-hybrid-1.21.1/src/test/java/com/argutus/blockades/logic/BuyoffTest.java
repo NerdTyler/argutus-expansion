@@ -30,9 +30,20 @@ class BuyoffTest {
 
     @Test void settledOffersNeverReopen() {
         for (BlockadeMath.OfferState s : new BlockadeMath.OfferState[]{
-                BlockadeMath.OfferState.ACCEPTED, BlockadeMath.OfferState.DECLINED}) {
+                BlockadeMath.OfferState.ACCEPTED, BlockadeMath.OfferState.DECLINED,
+                BlockadeMath.OfferState.RETRACTED}) { // 1.0.8: a retracted offer is settled too
             assertFalse(BlockadeMath.offerAcceptable(s, 10, 13));
             assertEquals(s, BlockadeMath.offerStateOnDay(s, 99, 13)); // expiry never rewrites a settled offer
+        }
+    }
+
+    /** 1.0.8 (S6): only a PENDING offer can be retracted - settled and expired offers are closed history. */
+    @Test void onlyPendingOffersAreRetractable() {
+        assertTrue(BlockadeMath.offerRetractable(BlockadeMath.OfferState.PENDING));
+        for (BlockadeMath.OfferState s : new BlockadeMath.OfferState[]{
+                BlockadeMath.OfferState.ACCEPTED, BlockadeMath.OfferState.DECLINED,
+                BlockadeMath.OfferState.EXPIRED, BlockadeMath.OfferState.RETRACTED}) {
+            assertFalse(BlockadeMath.offerRetractable(s));
         }
     }
 

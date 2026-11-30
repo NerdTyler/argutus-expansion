@@ -5,7 +5,7 @@
     <modelVersion>4.0.0</modelVersion>
     <groupId>com.argutus</groupId>
     <artifactId>ArgutusLetters</artifactId>
-    <version>1.0.1-hybrid1</version>
+    <version>1.0.9-hybrid1</version>
     <packaging>jar</packaging>
     <name>ArgutusLetters</name>
     <description>Physical letters and couriers for Argutus Gaming - written-book mail in three formality tiers, hand-carried Tier 2 instruments of state (declarations, ultimatums, treaties, peace offers, ransom demands, alliance ratifications), seals as tamper evidence, interception, and the letter-borne declaration bonus package earned only by risk-bearing delivery (SPEC L0-L16, rulings R61-R66). Optional addon: instant diplomacy is untouched without it and with it.</description>
