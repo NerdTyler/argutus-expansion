@@ -57,6 +57,9 @@ public final class ArgutusTournaments extends JavaPlugin {
         getServer().getPluginManager().registerEvents(hub, this);
         getServer().getPluginManager().registerEvents(new RefereeListener(manager), this);
         TournamentCommand cmd = new TournamentCommand(hub, manager);
+        // 1.0.10 (flowtrain audit NEW-B): the command listens for
+        // quits so its text-leg arms clear on relog, as the hub's do.
+        getServer().getPluginManager().registerEvents(cmd, this);
         if (getCommand("tournament") != null) {
             getCommand("tournament").setExecutor(cmd);
             getCommand("tournament").setTabCompleter(cmd);

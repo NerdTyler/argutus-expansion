@@ -36,6 +36,8 @@ public final class NpcsHook {
     private boolean absentWarned, notReadyWarned;
     private Object manager;
     private Method recordsMethod, townMethod;
+    private Method citizenNamesMethod;
+    private boolean citizenNamesTried;
     private Method rKind, rOwnerType, rOwnerId, rState, rId, rName;
     private Field townPrisoners, townCrimeLog, townAtrocity, townStores;
     private boolean townFieldsTried;
@@ -272,6 +274,33 @@ public final class NpcsHook {
             } catch (ReflectiveOperationException ignored) { return null; }
         }
         return null;
+    }
+
+    /**
+     * Living citizen display names of one faction, via NPCs'
+     * citizenNames(UUID) enumeration (ArgutusNPCs 1.5.26+). The
+     * method is OPTIONAL and resolved lazily in its own try/catch —
+     * the town() pattern: NPCs builds without it (and NPCs absent
+     * entirely) degrade to an empty list, never an error and never
+     * a poisoned hook resolution (1.0.4, re-audit V13). Tab
+     * completion is the only consumer; it must stay honest when
+     * there is nothing to complete from.
+     */
+    public List<String> citizenNames(UUID factionId) {
+        if (factionId == null || !resolve()) return List.of();
+        if (!citizenNamesTried) {
+            citizenNamesTried = true;
+            try { citizenNamesMethod = manager.getClass().getMethod("citizenNames", UUID.class); }
+            catch (NoSuchMethodException ignored) { citizenNamesMethod = null; }
+        }
+        if (citizenNamesMethod == null) return List.of();
+        try {
+            Object raw = citizenNamesMethod.invoke(manager, factionId);
+            if (!(raw instanceof Collection<?> col)) return List.of();
+            List<String> out = new ArrayList<>();
+            for (Object o : col) if (o != null) out.add(String.valueOf(o));
+            return out;
+        } catch (ReflectiveOperationException | RuntimeException e) { return List.of(); }
     }
 
     /** The faction (ownerId) a citizen belongs to, or null. Champions fight for their faction of citizenship (§T4). */

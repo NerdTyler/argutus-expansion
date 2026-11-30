@@ -37,6 +37,20 @@ public final class EntryMath {
         return !(citizen && deathmatchFormat);
     }
 
+    /**
+     * Champion ownership (§T4, 1.0.5 pre-deploy audit PD-03): a
+     * faction enters only its OWN citizens as champions. The
+     * manager feeds the citizen's faction of citizenship (read off
+     * the citizen record via the NPCs hook) and the entering
+     * faction; both legs call the same manager entry, so the rule
+     * lives here exactly once. An unreadable citizenship (null)
+     * refuses — the stricter leg wins, and a citizen whose faction
+     * cannot be proven is not enterable as anyone's champion.
+     */
+    public static boolean championBelongsTo(java.util.UUID citizenFaction, java.util.UUID enteringFaction) {
+        return citizenFaction != null && citizenFaction.equals(enteringFaction);
+    }
+
     /** Champions per faction cap (§T4, default 2): may a faction enter one more champion? */
     public static boolean championSlotOpen(int championsAlreadyEntered, int cap) {
         return championsAlreadyEntered < Math.max(0, cap);
@@ -53,4 +67,30 @@ public final class EntryMath {
      * lost to the purse.
      */
     public static boolean withdrawalRefundsFee(boolean bracketsDrawn) { return !bracketsDrawn; }
+
+    /** One entrant as the outright-bet resolver sees it: display name, person key, faction id string (nullable). */
+    public record EntrantRef(String personName, String personKey, String faction) {}
+
+    /**
+     * Resolve an outright-bet target to the key its pool settles on
+     * (1.0.6, full-audit FA-T1). ONE resolution for both legs — the
+     * text parser and the GUI chat input used to walk it separately,
+     * and the text walk stopped at name/personKey, refusing the
+     * faction key a team format's outright pool settles on even
+     * though completion offered it. The rule: an entrant matched by
+     * name (case-insensitive) or by exact personKey resolves to
+     * their personKey; failing that, a reference equal to some
+     * entrant's faction id resolves to itself — the TEAM key;
+     * anything else resolves to null (no such target).
+     */
+    public static String resolveOutrightTarget(java.util.List<EntrantRef> entrants, String targetRef) {
+        if (entrants == null || targetRef == null || targetRef.isBlank()) return null;
+        for (EntrantRef e : entrants)
+            if (e.personName() != null && e.personName().equalsIgnoreCase(targetRef)) return e.personKey();
+        for (EntrantRef e : entrants)
+            if (targetRef.equals(e.personKey())) return e.personKey();
+        for (EntrantRef e : entrants)
+            if (e.faction() != null && e.faction().equals(targetRef)) return targetRef;
+        return null;
+    }
 }

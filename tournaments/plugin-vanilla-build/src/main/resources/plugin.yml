@@ -1,5 +1,5 @@
 name: ArgutusTournaments
-version: 1.0.2
+version: 1.0.11
 main: com.argutus.tournaments.ArgutusTournaments
 api-version: '1.21'
 author: Gord (for Argutus Gaming)
@@ -8,7 +8,7 @@ softdepend: [ArgutusFactions, ArgutusCore, ArgutusNpcs, ArgutusFaith, ArgutusCom
 commands:
   tournament:
     description: ArgutusTournaments hub - the board, entries, champions, brackets, the book, renown, results, host panels
-    usage: /tournament [help|upcoming|board|call|enter|withdraw|champion|bracket|results|bet|bets|renown|bar|invite|draw|start|suspend|resume|cancel|forfeit|admin]
+    usage: /tournament [help|upcoming|board|past|call|enter|withdraw|champion|champions|bracket|results|info|bet|bets|ledger|renown|leaderboard|bar|invite|draw|start|suspend|resume|cancel|forfeit|admin]
     permission: argutustournaments.use
 permissions:
   argutustournaments.use:

@@ -5,7 +5,7 @@
     <modelVersion>4.0.0</modelVersion>
     <groupId>com.argutus</groupId>
     <artifactId>ArgutusTournaments</artifactId>
-    <version>1.0.2-hybrid1</version>
+    <version>1.0.11-hybrid1</version>
     <packaging>jar</packaging>
     <name>ArgutusTournaments</name>
     <description>Called tournament events for Argutus Gaming - host factions stage judged combat at designated arenas: brackets and purses (transfers, never faucets), citizen champions from the military rank ladder who never fight past the yield, pari-mutuel books behind the law x faith gate, cross-server renown, the tournament truce, and Annals-recorded results (in-game only)</description>

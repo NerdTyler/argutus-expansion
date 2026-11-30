@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** The book (SPEC §T9, R30) — the §T16 invariant: paid out + cut = pool, always; a pool never pays money it did not take in. */
@@ -71,5 +72,17 @@ class BookMathTest {
         var s = BookMath.settle(all, Map.of("alice", 100.0), 0.0);
         assertEquals(0, s.houseCut(), 0.001);
         assertEquals(200, s.payouts().get("alice"), 0.001);
+    }
+
+    @Test
+    void boutPoolNeedsTwoFightersAndAPendingBout() {
+        // 1.0.6 (full-audit FA-T3): the grand-melee FIELD bout (bKey
+        // blank) has no two-fighter pool and no settlement path —
+        // every offering/accepting surface shares this refusal.
+        assertTrue(BookMath.boutPoolBettable("PENDING", "npc:citizen-1"));
+        assertFalse(BookMath.boutPoolBettable("PENDING", ""));
+        assertFalse(BookMath.boutPoolBettable("PENDING", null));
+        assertFalse(BookMath.boutPoolBettable("LIVE", "npc:citizen-1"));
+        assertFalse(BookMath.boutPoolBettable("DONE", "npc:citizen-1"));
     }
 }

@@ -66,6 +66,21 @@ public final class BookMath {
         return new Settlement(pool, cut, round2(paid), payouts);
     }
 
+    /**
+     * A bout carries a bettable two-fighter pool only while it is
+     * PENDING and names TWO fighters (1.0.6, full-audit FA-T3). The
+     * grand-melee card is a single FIELD bout — bKey blank — whose
+     * eliminations never pass through bout settlement: its stakes
+     * ride the OUTRIGHT pool only, and a "bout pool" stake there
+     * could never be paid, only refunded on cancellation. One rule
+     * for every surface that offers or accepts a bout stake: the
+     * GUI Book's filter, the text completer's bout ids, and the
+     * manager's execution gate in placeBet.
+     */
+    public static boolean boutPoolBettable(String state, String bKey) {
+        return "PENDING".equals(state) && bKey != null && !bKey.isBlank();
+    }
+
     /** A citizen's stake is capped (citizen money loop, §T9): the stake that may actually be taken. */
     public static double citizenStakeAllowed(double requested, double citizenBetCap) {
         return round2(Math.max(0, Math.min(requested, Math.max(0, citizenBetCap))));

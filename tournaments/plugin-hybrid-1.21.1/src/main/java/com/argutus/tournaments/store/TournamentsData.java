@@ -60,12 +60,6 @@ public final class TournamentsData {
         return found;
     }
 
-    public EntrantRec entrantById(String id) {
-        if (id == null) return null;
-        for (EntrantRec r : entrants) if (id.equals(r.id)) return r;
-        return null;
-    }
-
     public BoutRec boutById(String id) {
         if (id == null) return null;
         for (BoutRec r : bouts) if (id.equals(r.id)) return r;
@@ -77,6 +71,19 @@ public final class TournamentsData {
         for (EntrantRec r : entrants)
             if (r.tournamentId.equals(tournamentId) && (format == null || r.format.equals(format))) out.add(r);
         return out;
+    }
+
+    /**
+     * Entry fees still escrowed on this card — the purse's fee
+     * component (§T7). One concept, one home (1.0.11 quality):
+     * pre-1.0.11 the hub's two purse lines and the text upcoming
+     * list each re-derived this sum inline.
+     */
+    public double escrowedFees(String tournamentId) {
+        double sum = 0;
+        for (EntrantRec r : entrants)
+            if (r.tournamentId.equals(tournamentId) && r.feeState.equals("ESCROWED")) sum += r.feePaid;
+        return sum;
     }
 
     public EntrantRec entrantOf(String tournamentId, String format, String personKey) {

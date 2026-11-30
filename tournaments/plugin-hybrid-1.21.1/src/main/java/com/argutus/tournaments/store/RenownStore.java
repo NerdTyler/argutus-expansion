@@ -142,12 +142,6 @@ public final class RenownStore {
         AtomicYaml.save(y, fileFor(r.personKey));
     }
 
-    /** Whole-board save kept for compatibility: writes each record to its own per-person file. */
-    public void save(RenownData d) throws IOException {
-        importLegacyOnce();
-        for (RenownRec r : d.records) savePerson(r);
-    }
-
     /** Remove a held title from every record that holds it, saving only the files that change. */
     public void stripTitle(String title) throws IOException {
         importLegacyOnce();
