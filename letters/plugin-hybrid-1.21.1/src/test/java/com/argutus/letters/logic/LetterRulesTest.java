@@ -134,6 +134,23 @@ class LetterRulesTest {
         assertFalse(LetterRules.offerExpired(dispatch, dispatch + 30 * day, 7, LetterRules.State.DELIVERED, true)); // answered
     }
 
+    // ------------------------------------------------------------ the §L8.2 fog (1.0.4, PD-3)
+
+    @Test
+    void presentedStateFogsOnlyTheInterception() {
+        // The one reader-facing state rule: an intercepted-read letter
+        // presents as IN_TRANSIT; every other state presents as itself,
+        // so no surface can name the interception the fog hides.
+        assertEquals("IN_TRANSIT", LetterRules.presentedState("INTERCEPTED_READ"));
+        assertEquals("IN_TRANSIT", LetterRules.presentedState("IN_TRANSIT"));
+        assertEquals("DELIVERED", LetterRules.presentedState("DELIVERED"));
+        assertEquals("DRAFT", LetterRules.presentedState("DRAFT"));
+        assertEquals("SEIZED", LetterRules.presentedState("SEIZED"));
+        assertEquals("LOST", LetterRules.presentedState("LOST"));
+        assertEquals("RETURNED", LetterRules.presentedState("RETURNED"));
+        assertEquals("EXPIRED", LetterRules.presentedState("EXPIRED"));
+    }
+
     // ------------------------------------------------------------ Annals forms (§L7.6)
 
     @Test

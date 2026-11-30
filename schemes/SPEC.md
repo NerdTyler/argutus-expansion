@@ -855,3 +855,481 @@ not touched.
 Tests: 50 per variant (was 36) — +HookLatchTest 6, +DailyStampTest
 5, +SchemesStoreTest 3 — all green on both variants. Jars staged
 at staged-auditsweep/ (+ ThinkPad .new files); NOT deployed.
+
+## S18. Parity-fix record — 1.0.2 / 1.0.2-hybrid1 (2026-11-29, STAGED not deployed)
+
+Implements the Schemes lane of the 2026-11-29 interface-parity
+audit (~/workspace/parity-audit-20261129.md; Schemes evidence:
+~/workspace/parity-audit-parts/schemes.md — 9 SMALL violations,
+no LARGE). No locked design number or mechanic changed; every fix
+aligns a surface leg to the stricter/existing rule the other leg
+already enforced. Both variant trees remain byte-identical in Java.
+
+- **V1 (execute gate):** the R59 authorizer/leader gate existed
+  only in the text leg — the GUI rendered EXECUTE for any
+  scheme-authority viewer and its dispatch checked own-faction
+  only. The gate is now ONE predicate, `SchemeMath.mayExecute`
+  (authorizer, or the faction leader in their place), consulted by
+  /schemes execute, by the GUI dispatch at the act itself, and by
+  the detail panel, which no longer renders the button for
+  non-qualifying viewers.
+- **V2 (object eligibility):** the GUI start picker only ever
+  offered living notables of the target faction, but text/manager
+  enforced nothing — a Sway/Assassination could be started by text
+  against another faction's notable or a dead one.
+  `SchemesData.objectEligibilityError` now states the rule and
+  `SchemesManager.startScheme` rejects on it before validation, so
+  every leg (and the Director/API callers) inherits it.
+- **V3 (bribe entry):** the bribe panel's GUI entry tested pending
+  offers only, so a held-only player (refused earlier, record in
+  hand) had no GUI route back to report. Entry now reads
+  `SchemesManager.hasBribeBusiness` — offers OR held records — in
+  the non-authority hub routing and the hub button (which shows a
+  held-records form when only records wait). The offer/held filters
+  moved into SchemesData; the manager delegates.
+- **V4 (stand down ALL hunts):** text-only bulk act; the HUNT
+  panel gains a "Stand down ALL hunts" button dispatching the same
+  per-hunt abortScheme calls (shown only while a hunt rides).
+- **V5 (hub count query):** the hub counted activeOf (RUNNING/
+  READY) while both lists show active OR EXECUTED OR EXPOSED. One
+  query now: `SchemesData.listedOf`, read by the hub count, the
+  GUI list and /schemes list alike.
+- **V6 (GUI caps):** the schemes list (44), suspicion panel (35)
+  and bribe panel (5 offers / 17 held) hard-capped with no way
+  onward while text lists are uncapped. All three panels paginate
+  (prev/next arrows, per-panel page state, reset on entry); the
+  bribe panel paginates offers and held records independently.
+- **V7 (bribe view):** the per-offer "view" item re-opened the
+  panel it sat in. It now opens an offer detail view — schemer,
+  price, ask, state, and ACCEPT/REFUSE when the offer is open —
+  the GUI twin of the text list's inline price/ask/commands.
+- **V8 (tab completion):** start-object completion offered every
+  notable key regardless of the typed target faction or alive
+  state; id completion offered ABORTED/SPENT records. Completion
+  now suggests only the actionable set: living notables of the
+  typed target faction (the picker's filter), listedOf ids for
+  info/abort/execute/activate, active hunts for hunt off, and for
+  bribe the exact pools each act accepts (pending offers for
+  accept/refuse; REFUSED-or-OFFERED records for report).
+- **V9 (text intel preview):** the GUI target pickers show
+  per-faction government + §25.11 access (start) and
+  suspicion-backed vs blind (hunt); text showed neither before
+  committing. /schemes start now prints the target-intel lines on
+  its usage and unknown-faction paths, and /schemes hunt (no arg)
+  appends the per-faction hunt-posture lines — same accessOf /
+  hasSuspicion readings, no rule change.
+
+Tests: 60 per variant (was 50) — +ParityGateTest 4 (the V1
+predicate: authorizer yes, leader yes, mere authority officer NO,
+anonymous NO) and +SchemesDataParityTest 6 (listedOf vs activeOf
+divergence pinned, wrong-faction and dead notables rejected,
+held-only bribe business, addressee scoping) — all green on both
+variants. Jars staged at staged-parity/; NOT deployed — rides the
+current §65+§66 release train.
+
+### S18.1. Re-audit mop-up — 1.0.3 / 1.0.3-hybrid1 (2026-11-29, STAGED not deployed)
+
+The interface-parity RE-audit of the 1.0.2 fix build
+(~/workspace/parity-reaudit-20261129.md; Schemes evidence:
+~/workspace/parity-reaudit-parts/schemes.md) confirmed all 9
+original violations CLOSED and found 3 NEW SMALL ones. This build
+fixes exactly those three; no other behavior changes.
+
+- **N1 (picker caps):** the V6 pagination covered the three list
+  panels but not the pickers — start-target, start-object and
+  hunt-target silently broke at 44 entries, leaving factions and
+  notables past slot 44 unreachable in the GUI while text reaches
+  all by name/key. All three pickers now paginate on the V6
+  pattern (44/page, prev/next arrows on the reserved bottom row,
+  per-picker page state reset on entry).
+- **N2 (bribe panel slot collision — a defect the V6 fix itself
+  introduced):** the 45-slot bribe panel drew its page nav AFTER
+  the held-records loop, into slots the loop also used — nav
+  arrows overwrote held records at slots 36/37/43 (unreportable
+  in the GUI) and a full held page overwrote the Back arrow at
+  slot 40. The panel is now 54 slots, laid out like the schemes
+  panel: record areas (offers rows 0–2, held records 27–43) never
+  reach the bottom row, which is reserved for controls — offers
+  nav at 45/46, Back at 49, held nav at 52/53 — so controls drawn
+  last can never collide with a record.
+- **N3 (phantom notable gate):** V2's eligibility rule judged
+  only a FOUND notable; its null carve-out ("not a notable object
+  at all") is correct for Fabricate claim keys but was applied to
+  Sway/Assassination too, so text could start one against an
+  unregistered key — a scheme against a person who does not exist.
+  `SchemesData.objectEligibilityError` now takes the scheme kind
+  and the raw key: for SWAY/ASSASSINATION a non-blank key that
+  resolves to no registered notable is rejected in the shared
+  path (manager, hence text, GUI and the Director seam alike);
+  Fabricate/Undermine/HUNT objects stay unjudged, exactly as
+  before.
+
+Tests: 62 per variant (was 60) — SchemesDataParityTest +2
+(phantom key rejected for Sway and Assassination; unregistered
+keys stay unjudged for Fabricate/Undermine/HUNT and for no-key
+starts), existing eligibility calls re-pinned to the kind-scoped
+signature — all green on both variants. Jars staged at
+staged-parity/; NOT deployed — rides the current release train.
+
+### S18.2. Pre-deploy fix wave — 1.0.4 / 1.0.4-hybrid1 (2026-11-29, STAGED not deployed)
+
+The interface-parity PRE-DEPLOY audit of the 1.0.3 train build
+(~/workspace/parity-predeploy-20261129.md; Schemes evidence:
+~/workspace/parity-predeploy-parts/schemes.md) re-confirmed
+N1/N2/N3 CLOSED and found 3 SMALL violations, all on surface 4/9
+(start + hunt target addressing). Tyler ruled B — fix all 56
+audit-wide. This build fixes exactly Schemes' three; no other
+behavior changes.
+
+- **PD-1 (object required — TYLER POLICY CALL, decided under his
+  standing stricter-leg rule; reversible by Tyler):** N3 scoped
+  its eligibility rule to a NAMED key, so a Sway/Assassination
+  could still be started by text with NO object at all — a sway
+  that can never turn anyone, an assassination whose execution
+  finds no victim. The GUI wizard cannot produce one (it has no
+  skip past the object picker). The stricter leg wins:
+  `SchemesData.objectEligibilityError` now refuses a blank/missing
+  object for SWAY/ASSASSINATION in the shared path (manager, hence
+  text, GUI and the Director seam alike — a Director object-less
+  Sway now errors instead of riding against nobody). Fabricate's
+  claim-key carve-out and Undermine/HUNT's blank objects stay
+  unjudged, exactly as before. Start usage + help now state the
+  requirement. This flips the 1.0.3 test pin ("no key named at
+  all: nothing to judge") for the two notable-object kinds only.
+- **PD-2 (completion offered the refused value):** start and hunt
+  tab completion offered EVERY faction name — including the
+  player's OWN faction, which both acts refuse (validateInitiation's
+  foreign-only rule; "A faction does not hunt itself") and which
+  both GUI pickers exclude. Completion now draws from a pool with
+  the caller's own faction removed, at every name position.
+  Parsing still resolves all names; the refusal stays the shared
+  rule's, with its reason.
+- **PD-3 (multi-word faction names unreachable by text):** start
+  read its target from a single token (args[2]) and hunt from
+  args[1], so a faction whose name contains a space — offered
+  whole by completion, selectable in the GUI by UUID — could
+  never be addressed by text, and a spaced name shifted start's
+  whole positional train. Text now joins tokens (new pure helper
+  `logic/NameMatch`, the Faith /faith cbs cure of 1.2.4): start
+  resolves the LONGEST run of tokens from args[2] that exactly
+  names a faction and reads object/asset/mode/price/ask from the
+  tokens after it; hunt joins the whole remaining line. Completion
+  mirrors the parse: positions count from the end of the resolved
+  name, and while a name is still being typed it offers name
+  REMAINDERS (Bukkit replaces only the current token, so a full
+  name offered after a typed head would duplicate the head).
+
+Tests: 73 per variant (was 62) — SchemesDataParityTest +1
+(missing object refused for Sway/Assassination, blank stays
+unjudged for Fabricate/Undermine) with the flipped pin named in
+the test, and +NameMatchTest 10 (longest-match resolution, prefix
+factions, trailing-token safety, case-insensitivity, scan limit,
+remainder completion, pool scoping) — all green on both variants.
+Jars staged at staged-parity/; NOT deployed — rides the release
+train on the standing gates.
+
+### S18.3. Full-audit fix wave — 1.0.5 / 1.0.5-hybrid1 (2026-11-29, STAGED not deployed)
+
+The interface-parity FULL audit of the final 1.0.4 shipping tree
+(~/workspace/parity-fullaudit-20261129.md; Schemes evidence:
+~/workspace/parity-fullaudit-parts/schemes.md) re-walked all 26
+player-facing surfaces fresh and found 6 SMALL violations. Tyler
+ruled B — fix all 79 audit-wide. This build fixes exactly Schemes'
+six; no other behavior changes.
+
+- **V1 (GUI detail ⊂ text info):** the GUI scheme detail lore now
+  carries the full /schemes info field set — started day, unpaid
+  days, the minted claim id, bribe state/price/ask, and end reason
+  + ended day (previously an EXECUTED/EXPOSED record's outcome was
+  text-only). GUI hunt rows likewise print the riding-day count
+  the text hunt list prints.
+- **V2 (latent read-gate asymmetry):** SchemesHub.openDetail now
+  enforces the schemer-ownership check the text leg enforces
+  ("No such scheme of your faction.") before rendering anything.
+  Reachability was nil (panel actions are minted only from the
+  viewer's own listedOf list, and act dispatches already re-check),
+  but the read gate now exists on both legs, not one.
+- **V3 (Undermine grammar):** the text start parser no longer
+  consumes an object token for UNDERMINE — the GUI wizard skips
+  the object step for Undermine entirely, so the token after an
+  Undermine target is the ASSET on both legs (one pure rule,
+  SchemeMath.takesObject, read by the parser and the completer
+  alike). A token naming a notable can no longer be judged by the
+  eligibility rule as an Undermine "object" or stored/printed as
+  one. Fabricate's claim-key carve-out and the PD-1 Sway/
+  Assassination object requirement are untouched.
+- **V4 (completion scoped per act):** abort/execute/activate tab
+  completion no longer draws from the whole listedOf pool. Each
+  act completes from its own actionable set — new SchemesData
+  pools (abortableOf / executableOf / activatableOf) cut listedOf
+  by the act's own SchemeMath predicate, mirroring the manager's
+  state gates (abort: riding only; execute: FABRICATE/ASSASSI-
+  NATION at READY, or a turned SWAY in its EXECUTED record;
+  activate: turned + EXECUTED). Info keeps the full listedOf pool.
+- **V5 (inert execution mode — NAMED CHOICE, reversible by
+  Tyler):** PRE_AUTHORIZED is an assassination signature (R59):
+  the engine reads executionMode only for Assassination, and the
+  GUI offers the mode choice only there. Text start previously
+  accepted and stored PRE_AUTHORIZED for Fabricate/Sway/Undermine
+  — record data one leg could mint that the other never can and
+  no rule ever reads. The signature is now REFUSED for non-
+  assassination kinds in the shared path (SchemeMath.
+  executionModeError, consulted by SchemesManager.startScheme —
+  text, GUI and the Director seam inherit one rule); CONFIRM_AT_
+  READY remains lawful for every kind, and completion offers
+  "preauthorized" only for assassination.
+- **V6 (Back-slot collisions):** begin()'s reserved Back slot
+  (size−5) is never overwritten by content. HUB's bribe button
+  22→20, START_CONFIRM's SIGN & START 22→23, DETAIL's EXECUTE
+  31→34, HUNT's info paper 40→41, SUSPICION's inoculation shield
+  40→41. The HUNT paper is now an honest non-click display at its
+  new slot — it no longer sits on Back's action performing Back
+  while reading "Click a riding hunt above to stand it down."
+
+Tests: 82 per variant (was 73) — new logic/ParityScopeTest 7
+(takesObject, the V5 mode rule incl. the named choice, the V4
+predicate truth tables) and SchemesDataParityTest +2 (the scoped
+completion pools against mixed records) — all green on both
+variants. Jars staged at staged-parity/; NOT deployed — rides the
+release train on the standing gates.
+
+## S19. GUI-flow fix record — 1.0.6 / 1.0.6-hybrid1 (2026-11-29, STAGED not deployed)
+
+Tyler's GUI-flow audit (ruling B: fix all 13 findings — 1 LARGE +
+12 SMALL) applied to SchemesHub. No manager rule moved; every fix
+is in the GUI's own flow, plus two pure rules in the logic layer
+(logic/ChatPrompt, SchemeMath.pickerObjectRefusal).
+
+- **L1 (chat capture):** the wizard's chat steps are now ARMED
+  PROMPTS. A prompt is visible (the arming message states the
+  60-second window and the cancel word), expires (ChatPrompt.
+  TTL_MILLIS; an expired prompt consumes nothing — the message
+  posts as ordinary chat, and a scheduled sweep clears + reports
+  an unused prompt), cancels back INTO the GUI (claim key →
+  target picker; bribe steps → person picker), and is cleared on
+  quit along with flows and pending confirmations — nothing
+  survives a relog armed.
+- **S1:** START_CONFIRM restates the R56 bribe price and ask.
+- **S2:** the object picker refuses at the pick (SchemeMath.
+  pickerObjectRefusal — the manager's own §S7.1/§S5 object law,
+  judged on the picked person); INVALID / IMMUNE rows no longer
+  advance the wizard to a post-sign error.
+- **S3:** START_TARGET prints requirement and holding on one
+  line with an INSUFFICIENT mark; START_CONFIRM restates access.
+- **S4/S5/S6:** abort, hunt stand-down, stand-down-all and bribe
+  ACCEPT route through ONE confirm panel (fact at 13, affirmative
+  at 11, negative at 15). Bribe REFUSE stays one click — refusal
+  is the safe direction and spends nothing of the clicker's.
+- **S7:** Back retraces steps (detail → list; wizard step →
+  previous step; hunt target → hunt). An in-progress flow is
+  PRESERVED (NAMED CHOICE): the hub door becomes "Resume the
+  scheme you're building", re-entry resumes at the standing
+  step, changing type mid-flow clears the later picks at the
+  pick, and an explicit Discard button on START_TYPE is the one
+  way to throw a flow away. Closing a panel never discards it.
+- **S8:** the HUNT riding list paginates (36/page, prev/next on
+  the bottom row) — it can no longer overwrite its own controls
+  or Back.
+- **S9:** the bribe ask parses exactly (ChatPrompt.parseBribeAsk);
+  unrecognized input re-prompts. Nothing defaults to DEFECT.
+  A non-numeric bribe price likewise re-prompts instead of
+  cancelling the flow.
+- **S10:** the empty-object paper speaks plainly (officers appear
+  once the faction's court is on the politics register) — no
+  internal document references.
+- **S11:** Fabricate has a click path: "Forge the claim I am
+  standing on" writes the world:x:z key from the player's own
+  position; typing a key remains as the second door.
+- **S12 (NAMED CHOICE):** one decision geometry — affirmative
+  left, negative right, same row. BRIBE offers are one per row
+  (item, ACCEPT, REFUSE left→right; offers page 5→3), SIGN &
+  START moves to slot 11 with a Not-yet at 15, BRIBE_DETAIL
+  already conformed. Access on wizard rows prints DESK for
+  SchemeMath's OFFICER, matching START_TYPE's wording.
+
+Tests: 91 per variant (was 82) — new logic/ChatPromptTest 5
+(expiry window, never-armed, cancel shape, ask parse table,
+the no-silent-DEFECT pins) and logic/GuiFlowRulesTest 4
+(picker-refusal truth table incl. manager parity on immune
+players) — all green on both variants. Jars staged at
+staged-flow/; NOT deployed — rides the release train on the
+standing gates.
+
+## S20. GUI-flow tail fix — 1.0.7 / 1.0.7-hybrid1 (2026-11-29, STAGED not deployed)
+
+The re-audit of the §S19 wave closed all 13 findings and found
+one NEW defect in the fixes' interaction (NEW-1): the resume
+door did not model the R56 bribe sub-steps. The price and ask
+live only inside the armed chat prompts, so a prompt that
+lapsed (the §S19 expiry working as designed) left the flow
+standing with its object picked and no completion state:
+Resume walked straight to the asset step, and the scheme could
+be signed with a price never entered (0, restated nowhere —
+the confirm's bribe lines were conditioned on price > 0) or
+with the ask never chosen (the StartFlow field default,
+DEFECT — §S19's S9 silent default re-entering through the
+resume door).
+
+- **Completion is tracked, not inferred.** StartFlow carries
+  bribeFlow (a SWAY aimed at a player — the only bribe shape)
+  and bribePriceEntered / bribeAskEntered, stamped only when a
+  prompt answer actually lands. The pure rule
+  ChatPrompt.bribePromptOwed(priceEntered, askEntered) names
+  the step still owed — "bribeprice" first, then "bribeask",
+  null when both were entered.
+- **Every advancing door reads the one rule.** The object
+  pick, the resume door, the signing screen and the sign click
+  itself all funnel through it (the hub's armBribePrompt): an
+  unfinished step is re-entered wherever the flow is picked
+  up, and the signing screen does not render — nor the sign
+  click execute — for a bribe whose terms are incomplete.
+  Completed steps are never re-asked: a landed price resumes
+  into the ask alone, and a landed ask is not re-asked after
+  the price.
+- **Terms belong to their target.** Picking a different
+  object clears the bribe terms and their completion state;
+  re-picking the same player keeps what was entered. A type
+  change clears them with the rest of the later picks, as
+  before.
+- **The restatement is keyed on entry.** START_CONFIRM prints
+  the bribe lines whenever a price was entered — a deliberately
+  typed 0 is a chosen term and is restated like any other.
+- **Scope (NAMED):** the gate lives in the GUI hub only. The
+  text leg's grammar still permits an omitted price
+  (/schemes start sway …), as the re-audit noted — that is
+  the text leg's own long-standing shape, not this defect,
+  and no manager rule moved.
+
+Tests: 95 per variant (was 91) — ChatPromptTest +4 pinning
+the owed-step table (expired price re-asked, expired ask
+re-asked, completed steps not re-asked, price judged first).
+Jars staged at staged-tail/; NOT deployed — ships with the
+flow train on the standing gates.
+
+## S21. Post-ship audit fix — 1.0.8 / 1.0.8-hybrid1 (2026-11-29, STAGED not deployed)
+
+The full audit of the SHIPPED flow-train code (both lenses,
+fresh readers) re-verified all 14 prior Schemes findings CLOSED
+and found four NEW SMALLs — each a surviving instance of a class
+the earlier waves killed somewhere else. All four are fixed
+here; nothing else moved.
+
+- **NEW-1 — a TARGET change now clears the later picks.** S7
+  gave a type change the clear-at-the-pick treatment, but
+  `start-target:` overwrote only the target: an officer picked
+  against faction A, with bribe terms typed for them, could be
+  carried through Resume onto a signing screen against faction
+  B (the manager refused at signing — the impossible
+  combination was presented as signable until the final click).
+  The field set now has one home, `StartFlow.clearLaterPicks`,
+  read by both transitions. A target change to a DIFFERENT
+  faction clears object, asset, mode and the bribe terms with
+  their completion state; re-picking the SAME target keeps the
+  picks, mirroring the 1.0.7 same-object rule. NAMED: the clear
+  is uniform across types — a Fabricate claim key clears too,
+  though claim keys are not faction-bound; one rule, no
+  per-type exceptions to drift.
+- **NEW-2 — the text leg validates bribe terms like the GUI.**
+  `/schemes start … [price] [ask]` stored any uppercased token
+  as the ask (it printed verbatim in the target's offer and
+  silently behaved as DEFECT at accept — the S9 default, alive
+  on this leg) and swallowed a non-numeric price into a silent
+  0. The ask now parses through the shared
+  `ChatPrompt.parseBribeAsk` and an unrecognized ask refuses
+  the line; a non-numeric price refuses the line. Nothing is
+  started on a refused term.
+- **NEW-3 — bribe-price sanity in the shared path.** Both legs
+  parse with raw `Double.parseDouble`, which accepts negative
+  values, NaN and Infinity, and no rule downstream inspected
+  the price — a nonsense price could sign and be shown to the
+  target. The pure rule `SchemeMath.bribePriceError` (finite,
+  ≥ 0; 0 stays lawful) is judged in
+  `SchemesManager.startScheme`, the one gate GUI, text and the
+  Director seam all pass through, and the GUI price prompt
+  re-prompts on it at the step. No money could move wrongly
+  before (respondBribe pays only a positive price); the harm
+  closed is a nonsense OFFER minted through the shared path.
+- **NEW-4 — claimkey cancel returns to its true parent.** A
+  cancelled `claimkey` prompt landed on the target picker; the
+  prompt is armed from the Fabricate claim panel, which is the
+  object step. Cancel now returns to `openStartObject`, where
+  the bribe cancels already landed — one routing for every
+  prompt the object step arms.
+
+Tests: 98 per variant (was 95) — SchemeMathTest +1
+(bribePriceError: lawful 0/positives; negative, NaN and both
+infinities refused) and new gui/StartFlowTest +2
+(clearLaterPicks resets every later step including the bribe
+completion flags; type/target untouched by the shared clear).
+Jars staged at staged-auditfix/; NOT deployed — the wave is
+fix-only and holds for the ship word.
+
+## S22. Code-quality pass — 1.0.9 / 1.0.9-hybrid1 (2026-11-29, STAGED not deployed)
+
+Behaviour-preserving: no design number moved, no semantics
+changed, no surface changed (commands, permissions, config keys,
+persisted keys all frozen). One measured optimization, two
+legibility consolidations, traceability completed.
+
+- **§S6 window counting parses the ledger once per cycle
+  (optimization, measured).** The daily cycle asked, per riding
+  scheme, how many §S6 weather ticks were filed against its
+  target inside the window — and the old private loop answered
+  by splitting and re-parsing EVERY legitimacy-ledger line per
+  ask, over a ledger that only grows. Measured on the build VM
+  (best of 5, 30 scheme asks): 5,000-line ledger 601.8 ms →
+  27.1 ms; 50,000-line ledger 2,596.0 ms → 235.3 ms. The count
+  now rides `logic.UndermineWindow`: one parsed view per
+  `dailyCycle()`, each line split/parsed at most once per cycle.
+  Semantics are the old loop's exactly — malformed lines skip,
+  only the three weather causes with negative size inside the
+  window count, and lines APPENDED mid-cycle (an UNDERMINE_TICK
+  filed by an earlier scheme in the same cycle) count toward
+  later asks, because the view extends lazily over the live,
+  append-only list. A naive per-cycle memo was rejected for
+  exactly that append case. Pinned by `UndermineWindowTest`,
+  including a randomized equivalence check against a verbatim
+  copy of the old loop as oracle.
+- **Bribe-term resets have one home (legibility).** The 4-field
+  bribe-term reset (price, ask, both entered flags) existed in
+  two hand-copied places: `StartFlow.clearLaterPicks` and the
+  start-object dispatch's different-person branch. It is now
+  `StartFlow.clearBribeTerms()`; `clearLaterPicks` calls it and
+  still owns the `bribeFlow=false` write, and the object pick
+  calls it alone (it reassigns `bribeFlow` itself right after) —
+  each site keeps exactly its old field writes. Pinned by a new
+  StartFlowTest case: the term set clears, everything else
+  stands.
+- **`SchemesData.activeCount` counts in place** instead of
+  building `activeOf`'s list to read its size; `activeOf` itself
+  stays for the callers that render the list.
+- **Traceability.** `SchemesManager.loadSettings` now carries
+  §-cluster comment heads mirroring SchemeSettings' own field
+  groups (§S14); the plugin class header no longer claims a
+  stale version (it said 1.0.1). `ARCHITECTURE.md` at the repo
+  root maps entry points, the manager's job list, the hooks and
+  seams, and where state lives.
+- **Measured and deliberately left alone.** The cycle's
+  per-scheme `huntsAgainst` scans are O(schemes²) in shape but
+  measured 0.64 ms per cycle at 100 schemes (the plausible
+  ceiling is far lower: §S1 caps are 2 per player faction, 1
+  per NPC faction) — not worth restructuring a summation whose
+  order the hunt-pressure arithmetic relies on. Hub rendering
+  scans are per-open, small-N, and allocation-light. The caller
+  sweep found NO removable dead code: every zero-caller method
+  is framework-called (Bukkit lifecycle, inventory/chat events,
+  the RetryableHook contract), the documented reflective
+  cross-plugin API, a §S15 spec rule pinned by tests
+  (`directorMayInitiateForPlayerFaction`, `huntIsBlind`,
+  `claimSurvivesFirstExposure`,
+  `npcOffensiveAllowedAgainstPlayerFaction`), record/model
+  surface, or hook-seam surface. No private member or import is
+  unused. Nothing was renamed; the ChatPrompt discipline is
+  untouched.
+
+Tests: 103 per variant (was 98) — new logic/UndermineWindowTest
++4 (window/weather/faction predicate, malformed-line skips,
+mid-cycle append visibility, randomized oracle equivalence) and
+gui/StartFlowTest +1 (clearBribeTerms resets exactly the term
+set). Jars staged at staged-quality/; NOT deployed — holds for
+the ship word.

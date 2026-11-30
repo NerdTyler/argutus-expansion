@@ -243,6 +243,121 @@ public final class SchemeMath {
     // ------------------------------------------------------------ authority & handicap law (§S10, §S11)
 
     /** §S11: the Director NEVER initiates a scheme for a player faction, at ANY mandate level. Not config-relaxable. */
+    /**
+     * R59 signed-act gate (parity law): the READY execution act
+     * belongs to the scheme's authorizer, or to the faction leader
+     * standing in their place. BOTH surfaces (text /schemes execute
+     * and the GUI EXECUTE dispatch) consult this one predicate —
+     * neither leg may widen it.
+     */
+    public static boolean mayExecute(String authorizerKey, String actorKey, boolean actorIsLeader) {
+        if (actorKey == null || actorKey.isBlank()) return false;
+        return actorIsLeader || actorKey.equals(authorizerKey == null ? "" : authorizerKey);
+    }
+
+    /**
+     * Start-grammar object position (parity law, full-audit V3): the
+     * GUI wizard asks for an object only where a scheme kind HAS one —
+     * Fabricate's claim key, Sway/Assassination's notable key. UNDERMINE
+     * takes no object (the wizard skips the step entirely), so the text
+     * grammar must not consume a token for it either: the token after an
+     * Undermine target is the ASSET, on both legs. HUNT never rides the
+     * start grammar at all.
+     */
+    public static boolean takesObject(Type type) {
+        return type == Type.FABRICATE || type == Type.SWAY || type == Type.ASSASSINATION;
+    }
+
+    /**
+     * The execution-mode rule (parity law, full-audit V5 — NAMED
+     * CHOICE): PRE_AUTHORIZED is an ASSASSINATION signature (R59).
+     * The engine reads executionMode only for Assassination; every
+     * other kind holds at READY for its act regardless of the recorded
+     * mode, and the GUI offers the mode choice only for Assassination.
+     * A PRE_AUTHORIZED signature on another kind is therefore record
+     * data the text leg could mint that the GUI leg never can and no
+     * rule ever reads — refused here, in the shared path, so text,
+     * GUI and the Director seam inherit one rule. CONFIRM_AT_READY
+     * (the default signature) is lawful for every kind.
+     * Returns the refusal reason, or null when the mode is lawful.
+     */
+    public static String executionModeError(Type type, String executionMode) {
+        if (type != Type.ASSASSINATION && "PRE_AUTHORIZED".equals(executionMode))
+            return "PRE_AUTHORIZED is an assassination signature (R59) — " + type
+                    + " holds at READY for its execution act regardless of mode; the signature is not recorded for it.";
+        return null;
+    }
+
+    /**
+     * Bribe-price sanity (audit fix, 1.0.8): the one numeric rule for
+     * an R56 price, judged in the shared path
+     * (SchemesManager.startScheme) so the GUI, the text leg and the
+     * Director seam inherit it together. Both legs parse with raw
+     * Double.parseDouble, which accepts "NaN" and "Infinity" as
+     * happily as numbers, and a negative parses too — before this
+     * rule nothing downstream ever inspected the price, so a
+     * nonsense price could be signed and shown to the target. A
+     * lawful price is finite and not negative (0 is a lawful, if
+     * pointed, offer). Returns the refusal reason, or null when
+     * the price may sign.
+     */
+    public static String bribePriceError(double bribePrice) {
+        if (!Double.isFinite(bribePrice) || bribePrice < 0)
+            return "A bribe price must be a finite amount of 0 or more (R56).";
+        return null;
+    }
+
+    /**
+     * The object picker's own refusal (GUI-flow fix, 1.0.6): the two
+     * object rules the manager judges at signing (validateInitiation)
+     * that depend only on the picked person — an ASSASSINATION can
+     * never name a player (§S7.1), and a SWAY can never name an
+     * immune officer (§S5). The picker used to LABEL these rows
+     * INVALID / IMMUNE and still advance the wizard, so the refusal
+     * arrived only after SIGN & START; the picker now refuses at the
+     * pick, with the same law. A player named in a SWAY is the lawful
+     * R56 overt-bribe path, and immunity binds SWAY only — neither is
+     * refused here. Returns the refusal reason, or null to advance.
+     */
+    public static String pickerObjectRefusal(Type type, boolean targetIsPlayer, boolean swayImmune) {
+        if (type == Type.ASSASSINATION && targetIsPlayer)
+            return "Citizens only — a scheme can never target a player character (§S7.1). Pick a citizen officer.";
+        if (type == Type.SWAY && swayImmune)
+            return "That officer is IMMUNE — kin to the authorizer's line, an accredited ambassador, or a privileged hostage (§S5). Pick another officer.";
+        return null;
+    }
+
+    /**
+     * Abort's actionable set (parity law, full-audit V4): a RIDING
+     * scheme — mirrors SchemesManager.abortScheme's active() gate
+     * (RUNNING or READY). Completion for abort offers exactly this set.
+     */
+    public static boolean abortable(String state) {
+        return "RUNNING".equals(state) || "READY".equals(state);
+    }
+
+    /**
+     * Execute's actionable set (parity law, full-audit V4): FABRICATE
+     * or ASSASSINATION at READY, or a TURNED SWAY in its EXECUTED
+     * record (the text execute doubles as activate-with-DEFECT there).
+     * Mirrors SchemesManager.executeScheme's state gates; completion
+     * for execute offers exactly this set.
+     */
+    public static boolean executable(String type, String state, boolean turned) {
+        if ("READY".equals(state)) return "FABRICATE".equals(type) || "ASSASSINATION".equals(type);
+        return "SWAY".equals(type) && turned && "EXECUTED".equals(state);
+    }
+
+    /**
+     * Activation's actionable set (parity law, full-audit V4): a
+     * TURNED SWAY officer waiting in an EXECUTED record — mirrors
+     * SchemesManager.executeScheme's SWAY branch. Completion for
+     * activate offers exactly this set.
+     */
+    public static boolean activatable(String type, String state, boolean turned) {
+        return "SWAY".equals(type) && turned && "EXECUTED".equals(state);
+    }
+
     public static boolean directorMayInitiateForPlayerFaction(String mandateLevel) { return false; }
 
     /** §S10: an NPC faction's only lawful scheme against a player faction is HUNT (defense). */

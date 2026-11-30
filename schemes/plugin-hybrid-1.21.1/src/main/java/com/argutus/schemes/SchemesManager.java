@@ -10,6 +10,7 @@ import com.argutus.schemes.logic.DailyStamp;
 import com.argutus.schemes.logic.SchemeEngine;
 import com.argutus.schemes.logic.SchemeMath;
 import com.argutus.schemes.logic.SchemeSettings;
+import com.argutus.schemes.logic.UndermineWindow;
 import com.argutus.schemes.model.NotableRec;
 import com.argutus.schemes.model.SchemeRec;
 import com.argutus.schemes.model.SuspicionRec;
@@ -103,8 +104,13 @@ public final class SchemesManager {
     public static long today() { return System.currentTimeMillis() / 86_400_000L; }
 
     private SchemeSettings loadSettings() {
+        // §S14: every schemes.* key lands on its SchemeSettings field of the
+        // same cluster (the POJO's field groups mirror these comment heads);
+        // the field's current value is the default, so an absent key changes
+        // nothing. Keys are frozen — renaming one orphans live config.
         var c = plugin.getConfig();
         SchemeSettings s = new SchemeSettings();
+        // §S1/R57 concurrency + §S3.4/R60 hunt postures
         s.maxActivePerFaction = c.getInt("schemes.max-active-per-faction", s.maxActivePerFaction);
         s.npcMaxActive = c.getInt("schemes.npc-max-active", s.npcMaxActive);
         s.huntBlindCostMult = c.getDouble("schemes.hunt-blind-cost-mult", s.huntBlindCostMult);
@@ -112,9 +118,11 @@ public final class SchemesManager {
         s.huntUnspecifiedFactor = c.getDouble("schemes.hunt.unspecified-target-factor", s.huntUnspecifiedFactor);
         s.huntBasePressure = c.getDouble("schemes.hunt.base-pressure", s.huntBasePressure);
         s.huntUpkeep = c.getDouble("schemes.hunt.upkeep", s.huntUpkeep);
+        // §S2.3 funding + §S2.2 personal participation
         s.unpaidGraceDays = c.getInt("schemes.unpaid-grace-days", s.unpaidGraceDays);
         s.personalProgressFactor = c.getDouble("schemes.personal-progress-factor", s.personalProgressFactor);
         s.personalExposureFactor = c.getDouble("schemes.personal-exposure-factor", s.personalExposureFactor);
+        // §S9.2 exposure tail + §S3/§S15 progress shape
         s.tailDays = c.getInt("schemes.tail-days", s.tailDays);
         s.assassinationTailDays = c.getInt("schemes.assassination.tail-days", s.assassinationTailDays);
         s.tailHalfLifeDays = c.getDouble("schemes.tail-half-life-days", s.tailHalfLifeDays);
@@ -123,17 +131,20 @@ public final class SchemesManager {
         s.accessBonusPerLevel = c.getDouble("schemes.access-bonus-per-level", s.accessBonusPerLevel);
         s.npcCompetenceFactor = c.getDouble("schemes.npc-competence-factor", s.npcCompetenceFactor);
         s.quietAgentSurvivalChance = c.getDouble("schemes.quiet-agent-survival-chance", s.quietAgentSurvivalChance);
+        // FABRICATE (§S4)
         s.fabricateThreshold = c.getDouble("schemes.fabricate.threshold-points", s.fabricateThreshold);
         s.fabricateUpkeep = c.getDouble("schemes.fabricate.upkeep", s.fabricateUpkeep);
         s.fabricateBaseExposure = c.getDouble("schemes.fabricate.base-exposure", s.fabricateBaseExposure);
         s.fabricateDiscoveryThreshold = c.getDouble("schemes.fabricate.discovery-threshold", s.fabricateDiscoveryThreshold);
         s.fabricateCrudeCbFactor = c.getDouble("schemes.fabricate.crude-cb-factor", s.fabricateCrudeCbFactor);
+        // SWAY (§S5)
         s.swayThreshold = c.getDouble("schemes.sway.threshold-points", s.swayThreshold);
         s.swayUpkeep = c.getDouble("schemes.sway.upkeep", s.swayUpkeep);
         s.swayBaseExposure = c.getDouble("schemes.sway.base-exposure", s.swayBaseExposure);
         s.swayDiscoveryThreshold = c.getDouble("schemes.sway.discovery-threshold", s.swayDiscoveryThreshold);
         s.swayDriftPerDay = c.getDouble("schemes.sway.drift-per-day", s.swayDriftPerDay);
         s.swayInoculationDays = c.getInt("schemes.sway.inoculation-days", s.swayInoculationDays);
+        // UNDERMINE (§S6)
         s.undermineUpkeep = c.getDouble("schemes.undermine.upkeep", s.undermineUpkeep);
         s.undermineBaseExposure = c.getDouble("schemes.undermine.base-exposure", s.undermineBaseExposure);
         s.undermineDiscoveryThreshold = c.getDouble("schemes.undermine.discovery-threshold", s.undermineDiscoveryThreshold);
@@ -142,10 +153,12 @@ public final class SchemesManager {
         s.undermineFloor = c.getDouble("schemes.undermine.erosion-floor", s.undermineFloor);
         s.undermineTickSize = c.getDouble("schemes.undermine.tick-size", s.undermineTickSize);
         s.undermineExposureMultiple = c.getDouble("schemes.undermine.exposure-multiple", s.undermineExposureMultiple);
+        // ASSASSINATION (§S7)
         s.assassinationThreshold = c.getDouble("schemes.assassination.threshold-points", s.assassinationThreshold);
         s.assassinationUpkeep = c.getDouble("schemes.assassination.upkeep", s.assassinationUpkeep);
         s.assassinationBaseExposure = c.getDouble("schemes.assassination.base-exposure", s.assassinationBaseExposure);
         s.assassinationDiscoveryThreshold = c.getDouble("schemes.assassination.discovery-threshold", s.assassinationDiscoveryThreshold);
+        // §S12 republic pair
         s.republicExposureFactor = c.getDouble("schemes.republic.exposure-factor", s.republicExposureFactor);
         s.republicScandalMultiple = c.getDouble("schemes.republic.scandal-multiple", s.republicScandalMultiple);
         return s;
@@ -217,6 +230,28 @@ public final class SchemesManager {
         if (req.schemer == null || req.target == null) return "Schemer and target factions are required.";
         NotableRec notable = (req.type == SchemeMath.Type.SWAY || req.type == SchemeMath.Type.ASSASSINATION)
                 ? data.notableByKey(req.targetObject) : null;
+        // Object eligibility (parity law): the GUI picker only ever offers living notables of the
+        // target faction; the manager enforces the same filter so the text leg cannot start a
+        // Sway/Assassination against another faction's notable, a dead one — or, since the
+        // re-audit (N3), a phantom key that names no registered notable at all — or, since the
+        // pre-deploy audit (PD-1), with no object at all: the wizard has no skip, so the
+        // object is required for the two notable-object kinds on every leg.
+        String objectError = data.objectEligibilityError(req.type, req.targetObject, notable, req.target.id());
+        if (objectError != null) return objectError;
+        // Execution mode (parity law, full-audit V5): PRE_AUTHORIZED is an assassination
+        // signature (R59) — the engine reads executionMode only for ASSASSINATION and the
+        // GUI offers the mode choice only there, so the signature is refused for every
+        // other kind here, in the shared path (text, GUI and Director seam alike), rather
+        // than stored as record data one leg can mint and no rule ever reads.
+        String modeError = SchemeMath.executionModeError(req.type, req.executionMode);
+        if (modeError != null) return modeError;
+        // Bribe-price sanity (audit fix, 1.0.8): judged HERE, at the one gate
+        // every leg passes through, under the shared rule — a negative, NaN
+        // or infinite price never signs. No money could move wrongly before
+        // (respondBribe pays only a positive price); the harm closed is a
+        // nonsense OFFER minted through the shared path both legs trust.
+        String priceError = SchemeMath.bribePriceError(req.bribePrice);
+        if (priceError != null) return priceError;
         boolean victimIsPlayer = notable != null && notable.isPlayer();
         boolean swayImmune = notable != null && SchemeMath.swayImmune(
                 notable.kinToAuthorizerLine, notable.accreditedAmbassador, notable.privilegedHostage);
@@ -415,20 +450,18 @@ public final class SchemesManager {
     // ------------------------------------------------------------ overt bribe (R56, §S5)
 
     /** The bribed player's own view of offers addressed to them. */
-    public List<SchemeRec> bribeOffersFor(UUID player) {
-        List<SchemeRec> out = new ArrayList<>();
-        for (SchemeRec r : data.schemes)
-            if ("OFFERED".equals(r.bribeState) && player.toString().equals(r.bribeTargetPlayer)) out.add(r);
-        return out;
-    }
+    public List<SchemeRec> bribeOffersFor(UUID player) { return data.bribeOffersFor(player); }
 
     /** Sealed records a player HOLDS: refused/reported offers name the approach as fact in their court. */
-    public List<SchemeRec> bribeRecordsHeldBy(UUID player) {
-        List<SchemeRec> out = new ArrayList<>();
-        for (SchemeRec r : data.schemes)
-            if (("REFUSED".equals(r.bribeState) || "REPORTED".equals(r.bribeState) || "ACCEPTED".equals(r.bribeState))
-                    && player.toString().equals(r.bribeTargetPlayer)) out.add(r);
-        return out;
+    public List<SchemeRec> bribeRecordsHeldBy(UUID player) { return data.bribeRecordsHeldBy(player); }
+
+    /**
+     * R56 panel entry (parity law): the bribe panel is worth opening
+     * when the player has a pending offer OR a held record to report —
+     * both surfaces' entry conditions read this one predicate.
+     */
+    public boolean hasBribeBusiness(UUID player) {
+        return !data.bribeOffersFor(player).isEmpty() || !data.bribeRecordsHeldBy(player).isEmpty();
     }
 
     public String respondBribe(SchemeRec r, Player p, boolean accept) {
@@ -628,6 +661,12 @@ public final class SchemesManager {
     public String dailyCycle() {
         long day = today();
         int advanced = 0, exposed = 0;
+        // §S6 window reads ride one parsed view of the legitimacy ledger
+        // (1.0.9): each filed line is split/parsed once per cycle instead
+        // of once per scheme, and lines filed DURING the cycle (an
+        // UNDERMINE_TICK against a target) still count for later schemes
+        // judged against that target — the view extends over appends.
+        UndermineWindow undermineWindow = new UndermineWindow(data.legitimacyEvents);
         // HUNT pressure map: target(schemer being hunted) -> pressure against schemes BY that schemer INTO the hunter.
         for (SchemeRec r : new ArrayList<>(data.schemes)) {
             if ("EXECUTED".equals(r.state)) {
@@ -665,7 +704,8 @@ public final class SchemesManager {
             in.targetIsRepublic = "republic".equalsIgnoreCase(targetGov);
             in.targetInoculated = r.targetFaction != null && data.inoculated(r.targetFaction, day);
             in.targetLegitimacy = r.targetFaction == null ? 70 : legitimacyOf(r.targetFaction);
-            in.undermineEventsInWindow = undermineEventsInWindow(r.targetFaction, day);
+            in.undermineEventsInWindow = r.targetFaction == null ? 0
+                    : undermineWindow.eventsInWindow(r.targetFaction.toString(), day, cfg.undermineWindowDays);
             SchemeEngine.Result res = SchemeEngine.dailyStep(r, in, cfg, day, rng);
             advanced++;
             for (String ev : res.events) {
@@ -706,23 +746,6 @@ public final class SchemesManager {
         save();
         return "Schemes daily cycle complete (day " + day + "): advanced=" + advanced + ", attributed=" + exposed
                 + ", active=" + data.schemes.stream().filter(SchemeRec::active).count() + ".";
-    }
-
-    private int undermineEventsInWindow(UUID targetFaction, long day) {
-        if (targetFaction == null) return 0;
-        int n = 0;
-        for (String line : data.legitimacyEvents) {
-            String[] parts = line.split("\\|");
-            if (parts.length < 4) continue;
-            try {
-                long d = Long.parseLong(parts[0]);
-                // Only §S6 weather-caused ticks count toward the window cap (the attributed
-                // scandal files against the SCHEMER, and its cause names the campaign).
-                if (targetFaction.toString().equals(parts[1]) && Double.parseDouble(parts[3]) < 0 && day - d < cfg.undermineWindowDays
-                        && (parts[2].contains("whispers") || parts[2].contains("court scandal") || parts[2].contains("clergy criticism"))) n++;
-            } catch (NumberFormatException ignored) {}
-        }
-        return n;
     }
 
     // ------------------------------------------------------------ notifications (schemer-side + the one overt offer)

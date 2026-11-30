@@ -1,5 +1,6 @@
 package com.argutus.schemes.store;
 
+import com.argutus.schemes.logic.SchemeMath;
 import com.argutus.schemes.model.NotableRec;
 import com.argutus.schemes.model.SchemeRec;
 import com.argutus.schemes.model.SuspicionRec;
@@ -84,7 +85,109 @@ public final class SchemesData {
         return out;
     }
 
-    public int activeCount(UUID schemerFaction) { return activeOf(schemerFaction).size(); }
+    /** Count of a faction's riding schemes — counted in place (1.0.9): activeOf's list is for callers that render it. */
+    public int activeCount(UUID schemerFaction) {
+        int n = 0;
+        for (SchemeRec r : schemes) if (r.active() && schemerFaction != null && schemerFaction.equals(r.schemerFaction)) n++;
+        return n;
+    }
+
+    /**
+     * The one list query both surfaces read (parity law): a faction's
+     * schemes as the list panels show them — riding (active) plus the
+     * EXECUTED and EXPOSED records. The hub count, the GUI list and
+     * /schemes list all derive from this, never from activeOf alone.
+     */
+    public List<SchemeRec> listedOf(UUID schemerFaction) {
+        List<SchemeRec> out = new ArrayList<>();
+        for (SchemeRec r : schemes)
+            if (schemerFaction != null && schemerFaction.equals(r.schemerFaction)
+                    && (r.active() || "EXECUTED".equals(r.state) || "EXPOSED".equals(r.state))) out.add(r);
+        return out;
+    }
+
+    /**
+     * The ACTIONABLE pools (parity law, full-audit V4): tab completion
+     * for abort / execute / activate offers exactly the records the
+     * corresponding manager act accepts — each a listedOf subset cut
+     * by the act's own SchemeMath predicate, never the whole list.
+     * Info keeps the full listedOf pool (its act reads every listed
+     * record).
+     */
+    public List<SchemeRec> abortableOf(UUID schemerFaction) {
+        List<SchemeRec> out = new ArrayList<>();
+        for (SchemeRec r : listedOf(schemerFaction)) if (SchemeMath.abortable(r.state)) out.add(r);
+        return out;
+    }
+
+    /** Execute's actionable pool — see {@link #abortableOf}. */
+    public List<SchemeRec> executableOf(UUID schemerFaction) {
+        List<SchemeRec> out = new ArrayList<>();
+        for (SchemeRec r : listedOf(schemerFaction)) if (SchemeMath.executable(r.type, r.state, r.turned)) out.add(r);
+        return out;
+    }
+
+    /** Activation's actionable pool — see {@link #abortableOf}. */
+    public List<SchemeRec> activatableOf(UUID schemerFaction) {
+        List<SchemeRec> out = new ArrayList<>();
+        for (SchemeRec r : listedOf(schemerFaction)) if (SchemeMath.activatable(r.type, r.state, r.turned)) out.add(r);
+        return out;
+    }
+
+    /**
+     * Start-object eligibility (parity law): a Sway/Assassination
+     * object must be a LIVING notable OF the target faction — the
+     * filter the GUI picker applies, enforced here so the text leg
+     * and every future caller inherit it. Returns the rejection
+     * reason, or null when the object is eligible.
+     *
+     * The not-judged carve-out is scoped by scheme kind (re-audit
+     * N3): kinds whose object is NOT a notable (Fabricate claim
+     * keys, Undermine's empty object) are never judged here. But a
+     * Sway/Assassination object IS a notable by definition (§S5/§S7),
+     * so a non-blank key that resolves to no registered notable is
+     * a phantom and is rejected — the GUI picker can only ever offer
+     * registered notables, and no leg may accept more than it can.
+     *
+     * The object is also REQUIRED for those two kinds (pre-deploy
+     * PD-1, Tyler's ruling under the stricter-leg rule): the GUI
+     * wizard has no skip past the object picker, so a missing key
+     * is refused here too — an object-less Sway turns nobody and an
+     * object-less Assassination strikes nobody; neither may ride.
+     * Kinds whose object is not a notable keep the blank carve-out.
+     */
+    public String objectEligibilityError(SchemeMath.Type type, String objectKey, NotableRec n, UUID targetFaction) {
+        if (n == null) {
+            if (type == SchemeMath.Type.SWAY || type == SchemeMath.Type.ASSASSINATION) {
+                if (objectKey == null || objectKey.isBlank())
+                    return "A sway or assassination must name its object — a living officer of the target faction (§S5/§S7). The wizard has no skip past the object step; neither does the text leg.";
+                return "No notable '" + objectKey + "' is registered — a sway or assassination object must be a real officer of the target faction (§S5/§S7).";
+            }
+            return null;
+        }
+        if (n.faction == null || targetFaction == null || !n.faction.equals(targetFaction))
+            return n.name + " is not of the target faction — a scheme's object must belong to the faction it strikes (§S5/§S7).";
+        if (!n.alive)
+            return n.name + " is dead — the dead cannot be swayed or struck (§S5/§S7).";
+        return null;
+    }
+
+    /** R56: overt offers currently addressed to a player (bribeState OFFERED). */
+    public List<SchemeRec> bribeOffersFor(UUID player) {
+        List<SchemeRec> out = new ArrayList<>();
+        for (SchemeRec r : schemes)
+            if ("OFFERED".equals(r.bribeState) && player != null && player.toString().equals(r.bribeTargetPlayer)) out.add(r);
+        return out;
+    }
+
+    /** R56: records a player holds — refused, reported or accepted offers. */
+    public List<SchemeRec> bribeRecordsHeldBy(UUID player) {
+        List<SchemeRec> out = new ArrayList<>();
+        for (SchemeRec r : schemes)
+            if (("REFUSED".equals(r.bribeState) || "REPORTED".equals(r.bribeState) || "ACCEPTED".equals(r.bribeState))
+                    && player != null && player.toString().equals(r.bribeTargetPlayer)) out.add(r);
+        return out;
+    }
 
     public boolean duplicateTypeTarget(UUID schemerFaction, String type, UUID targetFaction) {
         for (SchemeRec r : schemes) {

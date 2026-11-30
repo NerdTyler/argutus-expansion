@@ -169,7 +169,15 @@ public final class TournamentsManager {
     /** Load-fresh read of the shared renown store — the other server's fame is never stale here. */
     public RenownData renown() { return renownStore.load(); }
 
-    public RenownRec renownOf(String personKey) { return renown().of(personKey); }
+    /**
+     * One person's record, load-fresh (§T8) — reads ONLY that
+     * person's file. 1.0.11 (quality): pre-1.0.11 this fetched one
+     * record through renown().of(...), scanning and YAML-parsing
+     * EVERY person file on the shared board (~70x the cost at 200
+     * records, measured). The board scan remains for the reads that
+     * genuinely need the board: ranked tables and name search.
+     */
+    public RenownRec renownOf(String personKey) { return renownStore.loadPerson(personKey); }
 
     /**
      * Load-fresh, mutate, save — ONE person's file only (1.0.2, audit
@@ -250,23 +258,58 @@ public final class TournamentsManager {
      * escrow at call time. directorAct marks a Director call for an
      * NPC faction (R33 — ordinary treasury business under its
      * mandate; the caller checks the mandate, this records it).
+     * callerId is the calling player (null for a Director/console
+     * call) and scopes the book operator: a company book must be a
+     * company the caller heads as CEO (1.0.4, re-audit V10).
      */
     public String callTournament(FactionsHook.FactionInfo host, String groundsId, String groundsName,
                                  Location groundsLoc, int groundsTier, List<String> formats,
                                  List<String> feeFormats, List<String> deathmatchFormats, List<String> prizeFormats,
-                                 String kitMode, double seedPerFormat, String bookOperator, boolean directorAct) {
+                                 String kitMode, double seedPerFormat, String bookOperator, boolean directorAct,
+                                 UUID callerId) {
         if (host == null) return "The host must be a faction (§T3).";
         long active = data.hostedBy(host.id()).stream().filter(x -> !x.state.equals("COMPLETED") && !x.state.equals("CANCELLED")).count();
         if (active >= cfgI("tournaments.concurrent-per-faction", 1))
             return "Your faction already has a tournament on the board (concurrent-per-faction: " + cfgI("tournaments.concurrent-per-faction", 1) + ").";
         if (formats == null || formats.isEmpty()) return "A tournament needs at least one format on the card (§T3).";
         for (String f : formats) if (!FORMATS.contains(f)) return "Unknown format: " + f + " (melee, archery, archery-duel, team-melee, grand-melee).";
-        if (formats.contains("grand-melee") && groundsTier < 2 && capFor("grand-melee") > 16)
+        // 1.0.8 (GUI-flow audit L2): the predicate is CallMath's — the
+        // GUI wizard reads the same rule to gate its grand-melee toggle.
+        if (formats.contains("grand-melee") && !com.argutus.tournaments.logic.CallMath.grandMeleeAllowed(groundsTier, capFor("grand-melee")))
             return "The Grand Melee at full size needs a tier-2 grounds (§T2) — this grounds is tier " + groundsTier + ".";
+        // 1.0.3 parity (audit V11): kit mode validated HERE, at execution, for both
+        // legs — the GUI could only produce HOST/OPEN but the text leg's --kit
+        // passed any string through to storage, a state neither downstream check
+        // ("HOST" kit issue, "OPEN" renown multiplier) recognises.
+        String kit;
+        if (kitMode == null) {
+            kit = com.argutus.tournaments.logic.CallMath.kitMode(cfgS("tournaments.kit-mode", "HOST"));
+            if (kit == null) kit = "HOST";
+        } else {
+            kit = com.argutus.tournaments.logic.CallMath.kitMode(kitMode);
+            if (kit == null) return "Kit mode must be HOST or OPEN (§T5) — '" + kitMode + "' is not a mode either leg can run.";
+        }
+        // 1.0.3 parity (audit V10): the book operator is validated for both legs —
+        // SYSTEM, or an existing company while Companies is present (the text
+        // leg's rule; the GUI previously cycled every company unvalidated).
+        // 1.0.4 (re-audit V10): existence was not enough — the text leg could
+        // still name ANY company and license the book (and its R30 cut) to a
+        // third party, while the GUI cycle only ever offered the caller's own.
+        // The scope is now unified on the STRICTER (GUI) rule, enforced here:
+        // SYSTEM, or a company the CALLER heads as CEO. A Director/console
+        // call (callerId null) has no player caller, so it passes an empty
+        // set and can only ever run the grounds book.
+        String operator = bookOperator == null || bookOperator.isBlank() ? "SYSTEM" : bookOperator;
+        java.util.Set<String> ownCompanyIds = new java.util.HashSet<>();
+        if (callerId != null && companies.available())
+            for (var c : companies.companies()) if (callerId.equals(c.ceo())) ownCompanyIds.add(c.id().toString());
+        if (!com.argutus.tournaments.logic.CallMath.bookOperatorValid(operator, companies.available(), ownCompanyIds))
+            return "The book must be run by the grounds book (SYSTEM) or a company the caller heads as CEO (§T9/R30) — it is never licensed to a third party.";
         double minSeed = cfgD("tournaments.min-purse-seed", 250);
         if (seedPerFormat < minSeed) return "The purse seed per format must be at least " + money(minSeed) + " — a purse is never an insult (§T3).";
         double premium = prizeFormats == null || prizeFormats.isEmpty() ? 0 : cfgD("tournaments.prize.premium", 500);
-        double total = seedPerFormat * formats.size() + premium * (prizeFormats == null ? 0 : prizeFormats.size());
+        double total = com.argutus.tournaments.logic.CallMath.escrowTotal(seedPerFormat, formats.size(),
+                premium, prizeFormats == null ? 0 : prizeFormats.size());
         if (!factions.available() || !factions.treasuryWithdraw(host.id(), total))
             return "The host treasury cannot cover the escrow of " + money(total) + " (seed + artifact premium) (§T3).";
         TournamentRec t = new TournamentRec();
@@ -286,15 +329,22 @@ public final class TournamentsManager {
         if (feeFormats != null) t.feeFormats.addAll(feeFormats);
         if (deathmatchFormats != null) t.deathmatchFormats.addAll(deathmatchFormats);
         if (prizeFormats != null) t.prizeFormats.addAll(prizeFormats);
-        t.kitMode = kitMode == null ? cfgS("tournaments.kit-mode", "HOST") : kitMode.toUpperCase(Locale.ROOT);
+        t.kitMode = kit;
         t.seedPerFormat = seedPerFormat;
         t.artifactPremiumPerFormat = premium;
-        t.bookOperator = bookOperator == null || bookOperator.isBlank() ? "SYSTEM" : bookOperator;
+        t.bookOperator = operator;
         data.tournaments.add(t);
         save();
         String msg = "Tournament " + t.id + " called by " + t.hostName + " at " + t.groundsName
                 + " — event day " + LocalDate.ofEpochDay(t.eventDay) + ", formats " + String.join(", ", formats)
                 + ", purse seed " + money(seedPerFormat) + " per format escrowed"
+                // 1.0.6 (full-audit FA-T5): the post-call message states
+                // the TOTAL debited — seed plus the §T12 premium — the
+                // number the GUI confirm disclosed before the click.
+                + " — total escrow " + money(total) + " from the treasury"
+                + (premium > 0 && prizeFormats != null && !prizeFormats.isEmpty()
+                        ? " (seed " + money(seedPerFormat * formats.size()) + " + champion's-prize premium "
+                          + money(premium) + " × " + prizeFormats.size() + " prize format(s), §T12)" : "")
                 + (directorAct ? " (called by the Director, R33)" : "") + ".";
         announceHost(host.id(), "§6[Tournaments] " + msg);
         plugin.getLogger().info(msg);
@@ -372,6 +422,16 @@ public final class TournamentsManager {
         if (!npcs.available()) return "ArgutusNPCs is not present — there are no citizens to enter.";
         String citizenId = npcs.citizenExists(citizenRef) ? citizenRef : npcs.citizenIdByName(citizenRef);
         if (citizenId == null) return "No citizen named or numbered '" + citizenRef + "' (§T4).";
+        // 1.0.5 (pre-deploy audit PD-03): the ownership gate that existed
+        // NOWHERE — completion offered only the caller's citizens and both
+        // legs' prompts promised "your faction's citizens", but entry
+        // resolved the citizen globally, so any leader/officer could field
+        // ANOTHER faction's citizen as their champion. The gate lives here,
+        // in the one manager entry both legs call, on the citizen's faction
+        // of citizenship (the hook's citizenFaction, previously callerless).
+        if (!EntryMath.championBelongsTo(npcs.citizenFaction(citizenId), faction.id()))
+            return "That citizen is not a citizen of " + faction.name()
+                    + " — a faction enters only its OWN citizens as champions (§T4).";
         String name = npcs.citizenName(citizenId);
         String personKey = "npc:" + citizenId;
         if (data.entrantOf(t.id, format, personKey) != null) return name + " is already entered in " + format + ".";
@@ -420,7 +480,6 @@ public final class TournamentsManager {
         }
         e.status = "FORFEIT";
         e.feeState = e.feePaid > 0 ? "FORFEIT" : e.feeState;
-        RenownRec rr = renownOf(personKey);
         updateRenown(personKey, e.personName, r -> r.forfeits++);
         save();
         return "Withdrawn after the draw — that is a FORFEIT; the fee stays in the purse (§T4).";
@@ -1109,7 +1168,16 @@ public final class TournamentsManager {
         if (scope.equalsIgnoreCase("bout")) {
             BoutRec b = data.boutById(boutIdOrFormat);
             if (b == null || !b.tournamentId.equals(t.id)) return "No such bout in " + t.id + ".";
-            if (!b.state.equals("PENDING")) return "That bout is no longer open for stakes.";
+            // 1.0.6 (full-audit FA-T3): the execution gate behind the
+            // GUI Book's filter — a bout with no second fighter (the
+            // grand-melee FIELD card) has NO bout pool: eliminations
+            // never settle one, so a stake there could only ever be
+            // refunded on cancellation. Refused here, in the manager,
+            // so no leg can escrow into an unsettleable pool.
+            if (!com.argutus.tournaments.logic.BookMath.boutPoolBettable(b.state, b.bKey))
+                return b.bKey == null || b.bKey.isBlank()
+                        ? "That bout has no two-fighter pool — grand melee stakes ride the outright pool; bet the format (§T9)."
+                        : "That bout is no longer open for stakes.";
             if (!targetKey.equals(b.aKey) && !targetKey.equals(b.bKey)) return "You can only back one of the bout's fighters.";
             poolKey = b.poolKey();
             targetName = targetKey.equals(b.aKey) ? b.aName : b.bName;

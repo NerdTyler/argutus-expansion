@@ -147,4 +147,21 @@ class SchemeMathTest {
         assertEquals(15.0, SchemeMath.scandalEventSize(10, true, cfg), 0.001);
         assertEquals(10.0, SchemeMath.scandalEventSize(10, false, cfg), 0.001);
     }
+
+    @Test void bribePriceSanity() {
+        // Audit fix, 1.0.8: the shared numeric rule startScheme judges at
+        // signing. Lawful: 0 (a pointed but lawful offer) and any finite
+        // positive amount.
+        assertNull(SchemeMath.bribePriceError(0));
+        assertNull(SchemeMath.bribePriceError(250));
+        assertNull(SchemeMath.bribePriceError(0.5));
+        // Insane: negative, NaN, either infinity. Double.parseDouble
+        // accepts all four — which is exactly how they used to reach a
+        // signing on both legs, uninspected.
+        assertNotNull(SchemeMath.bribePriceError(-1));
+        assertNotNull(SchemeMath.bribePriceError(-0.01));
+        assertNotNull(SchemeMath.bribePriceError(Double.NaN));
+        assertNotNull(SchemeMath.bribePriceError(Double.POSITIVE_INFINITY));
+        assertNotNull(SchemeMath.bribePriceError(Double.NEGATIVE_INFINITY));
+    }
 }

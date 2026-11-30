@@ -3,6 +3,8 @@ package com.argutus.schemes.command;
 import com.argutus.schemes.SchemesManager;
 import com.argutus.schemes.gui.SchemesHub;
 import com.argutus.schemes.hook.FactionsHook;
+import com.argutus.schemes.logic.ChatPrompt;
+import com.argutus.schemes.logic.NameMatch;
 import com.argutus.schemes.logic.SchemeMath;
 import com.argutus.schemes.model.NotableRec;
 import com.argutus.schemes.model.SchemeRec;
@@ -13,6 +15,7 @@ import org.bukkit.command.TabCompleter;
 import org.bukkit.entity.Player;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
@@ -68,6 +71,27 @@ public final class SchemesCommand implements CommandExecutor, TabCompleter {
         return null;
     }
 
+    private List<String> allFactionNames() {
+        List<String> out = new ArrayList<>();
+        for (var tf : manager.factions().allFactions()) out.add(tf.name());
+        return out;
+    }
+
+    /**
+     * The completion pool for start/hunt targets (parity law, pre-deploy
+     * PD-2): the GUI pickers exclude the schemer's own faction and both
+     * acts refuse it (validateInitiation's foreign-only rule; "A faction
+     * does not hunt itself"), so completion never offers it either.
+     * Parsing still resolves every name — the refusal stays the shared
+     * rule's, with its reason; only the suggestion pool is scoped.
+     */
+    private List<String> targetNames(FactionsHook.FactionInfo own) {
+        List<String> out = new ArrayList<>();
+        for (var tf : manager.factions().allFactions())
+            if (own == null || !tf.id().equals(own.id())) out.add(tf.name());
+        return out;
+    }
+
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         if (args.length > 0 && args[0].equalsIgnoreCase("admin")) return admin(sender, args);
@@ -99,9 +123,8 @@ public final class SchemesCommand implements CommandExecutor, TabCompleter {
     // ------------------------------------------------------------ player subcommands
 
     private void list(Player p, FactionsHook.FactionInfo f) {
-        List<SchemeRec> mine = manager.data().schemes.stream()
-                .filter(r -> f.id().equals(r.schemerFaction) && (r.active() || "EXECUTED".equals(r.state) || "EXPOSED".equals(r.state)))
-                .toList();
+        // The one list query (parity law): SchemesData.listedOf — the hub count and the GUI list read it too.
+        List<SchemeRec> mine = manager.data().listedOf(f.id());
         if (mine.isEmpty()) { info(p, "No schemes on the books. Start one: /schemes start <type> <target faction> [object]"); return; }
         for (SchemeRec r : mine) {
             SchemeMath.Type t = SchemeMath.Type.valueOf(r.type);
@@ -128,35 +151,99 @@ public final class SchemesCommand implements CommandExecutor, TabCompleter {
         if (!r.endReason.isBlank()) info(p, "Ended: " + r.endReason + " (day " + r.endedDay + ")");
     }
 
+    /**
+     * Target intelligence (parity law): the same readings the GUI pickers show —
+     * per foreign faction, its government and your §25.11 access (start), or
+     * whether a named hunt would ride suspicion-backed or blind (hunt).
+     */
+    private void targetIntel(Player p, FactionsHook.FactionInfo f, boolean huntMode) {
+        boolean any = false;
+        for (var tf : manager.factions().allFactions()) {
+            if (tf.id().equals(f.id())) continue;
+            any = true;
+            if (huntMode) {
+                boolean backed = manager.data().hasSuspicion(f.id(), tf.id());
+                info(p, "Target " + tf.name() + " — a named hunt rides " + (backed ? "SUSPICION-BACKED (full pressure)" : "blind (no suspicion record, R60)"));
+            } else {
+                info(p, "Target " + tf.name() + " · government " + tf.governmentId() + " · your access: " + manager.accessOf(f.id(), tf.id()));
+            }
+        }
+        if (!any) info(p, "No foreign factions exist to scheme against.");
+    }
+
     private void start(Player p, FactionsHook.FactionInfo f, String[] args) {
         // /schemes start <type> <target faction> [object] [asset] [mode] [price] [ask]
+        // The target name may span several tokens (PD-3): the longest run of
+        // tokens from args[2] that exactly names a faction is the target, and
+        // the tokens after it keep their positional meaning in the order above.
         if (args.length < 3) {
-            info(p, "Usage: /schemes start <fabricate|sway|undermine|assassination> <target faction> [claim key | notable key] [agent|personal] [confirm|preauthorized] [bribe price] [defect|stand_down|listening_post]");
+            info(p, "Usage: /schemes start <fabricate|sway|undermine|assassination> <target faction> [object: claim key (fabricate) | notable key — required for sway/assassination; undermine takes no object] [agent|personal] [confirm|preauthorized — preauthorized is assassination only] [bribe price] [defect|stand_down|listening_post]");
+            targetIntel(p, f, false);
             return;
         }
         SchemeMath.Type type;
         try { type = SchemeMath.Type.valueOf(args[1].toUpperCase(Locale.ROOT)); }
         catch (IllegalArgumentException e) { err(p, "Unknown type. Types: fabricate, sway, undermine, assassination (hunt rides /schemes hunt)."); return; }
         if (type == SchemeMath.Type.HUNT) { err(p, "HUNT is a counter-scheme: /schemes hunt [faction]"); return; }
-        var target = factionByName(args[2]);
-        if (target == null) { err(p, "No faction named '" + args[2] + "'."); return; }
+        int i = NameMatch.nameEnd(allFactionNames(), args, 2, args.length);
+        var target = i < 0 ? null : factionByName(String.join(" ", Arrays.copyOfRange(args, 2, i)));
+        if (target == null) { err(p, "No faction named '" + args[2] + "'."); targetIntel(p, f, false); return; }
         SchemesManager.StartRequest req = new SchemesManager.StartRequest();
         req.type = type;
         req.schemer = f;
         req.target = target;
         req.authorizerKey = p.getUniqueId().toString();
         req.authorizerName = p.getName();
-        if (args.length > 3) {
-            req.targetObject = args[3];
-            NotableRec n = manager.data().notableByKey(args[3]);
-            req.targetObjectName = n != null ? n.name : args[3];
+        // The object position exists only for kinds that HAVE an object (parity law,
+        // full-audit V3): the GUI wizard skips the object step for UNDERMINE entirely,
+        // so the text grammar consumes no token for it either — the token after an
+        // Undermine target is the ASSET, exactly the wizard's next step. (Fabricate's
+        // object is its claim key; Sway/Assassination's is the notable key, required
+        // and judged by the shared eligibility rule in the manager.)
+        if (SchemeMath.takesObject(type) && i < args.length) {
+            req.targetObject = args[i];
+            NotableRec n = manager.data().notableByKey(args[i]);
+            req.targetObjectName = n != null ? n.name : args[i];
+            i++;
         }
-        if (args.length > 4) req.assetKind = args[4].equalsIgnoreCase("personal") ? "PLAYER_PERSONAL" : "CITIZEN_AGENT";
+        if (i < args.length) { req.assetKind = args[i].equalsIgnoreCase("personal") ? "PLAYER_PERSONAL" : "CITIZEN_AGENT"; i++; }
         req.assetKey = "PLAYER_PERSONAL".equals(req.assetKind) ? p.getUniqueId().toString() : "";
         req.assetName = "PLAYER_PERSONAL".equals(req.assetKind) ? p.getName() : "planted agent (§25.11)";
-        if (args.length > 5) req.executionMode = args[5].equalsIgnoreCase("preauthorized") ? "PRE_AUTHORIZED" : "CONFIRM_AT_READY";
-        if (args.length > 6) { try { req.bribePrice = Double.parseDouble(args[6]); } catch (NumberFormatException ignored) {} }
-        if (args.length > 7) req.bribeAsk = args[7].toUpperCase(Locale.ROOT);
+        if (i < args.length) { req.executionMode = args[i].equalsIgnoreCase("preauthorized") ? "PRE_AUTHORIZED" : "CONFIRM_AT_READY"; i++; }
+        if (i < args.length) {
+            // Bribe price (audit fix, 1.0.8): the GUI prompt re-asks on a
+            // non-number; this leg refuses the line. A mistyped price used
+            // to be swallowed by an empty catch and the offer signed at 0,
+            // unflagged — and a parsed-but-insane price (negative, NaN,
+            // Infinity) is judged by the shared rule, the same one the
+            // manager applies at signing.
+            double price;
+            try { price = Double.parseDouble(args[i]); }
+            catch (NumberFormatException e) {
+                err(p, "'" + args[i] + "' is not a price — nothing was started. The bribe price is a number, 0 or more.");
+                return;
+            }
+            String priceError = SchemeMath.bribePriceError(price);
+            if (priceError != null) { err(p, priceError + " Nothing was started."); return; }
+            req.bribePrice = price;
+            i++;
+        }
+        if (i < args.length) {
+            // Bribe ask (audit fix, 1.0.8): the shared parse the GUI chat
+            // step uses (ChatPrompt.parseBribeAsk) — an unrecognized ask is
+            // refused here, never stored raw. Before this, any token was
+            // uppercased into the record: it printed verbatim in the
+            // target's offer and silently behaved as DEFECT at accept —
+            // the S9 silent default, alive on this leg after the GUI
+            // killed it.
+            String ask = ChatPrompt.parseBribeAsk(args[i]);
+            if (ask == null) {
+                err(p, "'" + args[i] + "' is not a bribe ask — asks are DEFECT, STAND_DOWN or LISTENING_POST. Nothing was started.");
+                return;
+            }
+            req.bribeAsk = ask;
+            i++;
+        }
         // targetIsPlayerFaction only gates NPC schemers (§S10); a player authorizer is never an NPC schemer.
         req.targetIsPlayerFaction = false;
         String[] idOut = new String[1];
@@ -177,7 +264,8 @@ public final class SchemesCommand implements CommandExecutor, TabCompleter {
         if (args.length < 2) { info(p, "Usage: /schemes execute <id>"); return; }
         SchemeRec r = manager.data().schemeById(args[1]);
         if (r == null || !f.id().equals(r.schemerFaction)) { err(p, "No such scheme of your faction."); return; }
-        if (!r.authorizerKey.equals(p.getUniqueId().toString()) && !manager.isLeader(f, p.getUniqueId())) {
+        // R59 gate (parity law): the one SchemeMath.mayExecute predicate — the GUI dispatch applies it too.
+        if (!SchemeMath.mayExecute(r.authorizerKey, p.getUniqueId().toString(), manager.isLeader(f, p.getUniqueId()))) {
             err(p, "The execution act belongs to the scheme's authorizer (or your faction leader).");
             return;
         }
@@ -208,10 +296,11 @@ public final class SchemesCommand implements CommandExecutor, TabCompleter {
         if (args.length == 1) {
             List<SchemeRec> hunts = manager.data().schemes.stream()
                     .filter(r -> r.isHunt() && r.active() && f.id().equals(r.schemerFaction)).toList();
-            if (hunts.isEmpty()) { info(p, "No HUNT riding. Start one: /schemes hunt [faction] — or blind with no faction named."); return; }
+            if (hunts.isEmpty()) info(p, "No HUNT riding. Start one: /schemes hunt [faction] — or blind with no faction named.");
             for (SchemeRec r : hunts)
                 info(p, r.id + " · HUNT vs " + r.targetName + " · " + (r.blind ? "BLIND standing" : "suspicion-backed")
                         + " · upkeep " + SchemeMath.huntUpkeep(r.blind, manager.settings()) + "/day · day " + (long) r.progress + " riding");
+            targetIntel(p, f, true);
             return;
         }
         if (args[1].equalsIgnoreCase("blind")) {
@@ -221,8 +310,11 @@ public final class SchemesCommand implements CommandExecutor, TabCompleter {
             ok(p, "Blind HUNT " + idOut[0] + " riding — standing paranoia, dearer and weaker (R60). Hunters don't announce (§S3.4).");
             return;
         }
-        var suspect = factionByName(args[1]);
-        if (suspect == null) { err(p, "No faction named '" + args[1] + "'. For a blind unspecified hunt: /schemes hunt blind"); return; }
+        // The suspect name is the whole remaining line (PD-3): a hunt names
+        // nothing after its target, so every token joins — the Faith cbs cure.
+        String suspectName = String.join(" ", Arrays.copyOfRange(args, 1, args.length));
+        var suspect = factionByName(suspectName);
+        if (suspect == null) { err(p, "No faction named '" + suspectName + "'. For a blind unspecified hunt: /schemes hunt blind"); return; }
         String[] idOut = new String[1];
         String e = manager.startHunt(f, suspect, p.getUniqueId().toString(), p.getName(), false, idOut);
         if (!e.isBlank()) { err(p, e); return; }
@@ -271,7 +363,7 @@ public final class SchemesCommand implements CommandExecutor, TabCompleter {
     private void help(Player p) {
         info(p, "§5Argutus Schemes (§S13 text surface) — every line below has a GUI twin in /schemes:");
         info(p, "/schemes list · /schemes info <id>");
-        info(p, "/schemes start <fabricate|sway|undermine|assassination> <target faction> [object] [agent|personal] [confirm|preauthorized] [price] [ask]");
+        info(p, "/schemes start <fabricate|sway|undermine|assassination> <target faction> [object — claim key for fabricate, notable key required for sway/assassination, none for undermine] [agent|personal] [confirm|preauthorized — assassination only] [price] [ask]");
         info(p, "/schemes abort <id> · /schemes execute <id> · /schemes activate <id> <defect|listen|sabotage>");
         info(p, "/schemes hunt [faction|blind] · /schemes hunt off [id] · /schemes suspicion");
         info(p, "/schemes bribe [list|accept <id>|refuse <id>|report <id>] — the R56 overt-offer surface");
@@ -382,23 +474,62 @@ public final class SchemesCommand implements CommandExecutor, TabCompleter {
             case "start" -> {
                 if (args.length == 2) for (String s : List.of("fabricate", "sway", "undermine", "assassination"))
                     if (s.startsWith(args[1].toLowerCase(Locale.ROOT))) out.add(s);
-                else if (args.length == 3) for (var tf : manager.factions().allFactions())
-                    if (tf.name().toLowerCase(Locale.ROOT).startsWith(args[2].toLowerCase(Locale.ROOT))) out.add(tf.name());
-                else if (args.length == 4) {
-                    String type = args[1].toLowerCase(Locale.ROOT);
-                    if (type.equals("sway") || type.equals("assassination"))
-                        for (NotableRec n : manager.data().notables) if (n.key.startsWith(args[3])) out.add(n.key);
-                } else if (args.length == 5) for (String s1 : List.of("agent", "personal"))
-                    if (s1.startsWith(args[4].toLowerCase(Locale.ROOT))) out.add(s1);
-                else if (args.length == 6) for (String s2 : List.of("confirm", "preauthorized"))
-                    if (s2.startsWith(args[5].toLowerCase(Locale.ROOT))) out.add(s2);
-                else if (args.length == 8) for (String s3 : List.of("defect", "stand_down", "listening_post"))
-                    if (s3.startsWith(args[7].toLowerCase(Locale.ROOT))) out.add(s3);
+                else if (args.length >= 3) {
+                    // The target name may span tokens (PD-3): resolve the longest
+                    // COMPLETE name among the tokens before the one being typed;
+                    // positions are counted from the end of that name, exactly as
+                    // the parser reads them.
+                    int last = args.length - 1;
+                    int nameEnd = NameMatch.nameEnd(allFactionNames(), args, 2, last);
+                    if (nameEnd < 0) {
+                        // Still typing the name: offer the remainder of each name
+                        // continuing the typed head (PD-2 pool: never own faction).
+                        String head = String.join(" ", Arrays.copyOfRange(args, 2, last));
+                        out.addAll(NameMatch.completions(targetNames(f), head, args[last]));
+                    } else {
+                        var target = factionByName(String.join(" ", Arrays.copyOfRange(args, 2, nameEnd)));
+                        int pos = last - nameEnd; // 0 object · 1 asset · 2 mode · 3 price · 4 ask
+                        String type = args[1].toLowerCase(Locale.ROOT);
+                        // UNDERMINE has no object position (full-audit V3): the first token
+                        // after its target is the asset, so every later position shifts by one.
+                        if (type.equals("undermine")) pos++;
+                        String partial = args[last].toLowerCase(Locale.ROOT);
+                        if (pos == 0) {
+                            if (type.equals("sway") || type.equals("assassination")) {
+                                // Parity with the GUI picker + the manager's eligibility rule: only living
+                                // notables OF the target faction already typed — nothing else can start.
+                                if (target != null) for (NotableRec n : manager.data().notables)
+                                    if (n.alive && n.faction != null && n.faction.equals(target.id()) && n.key.startsWith(args[last])) out.add(n.key);
+                            }
+                        } else if (pos == 1) for (String s1 : List.of("agent", "personal"))
+                            if (s1.startsWith(partial)) out.add(s1);
+                        else if (pos == 2) {
+                            // The mode position (full-audit V5): confirm is every kind's default
+                            // signature; preauthorized is offered only where it can lawfully be
+                            // recorded — assassination (the manager refuses it for other kinds).
+                            if ("confirm".startsWith(partial)) out.add("confirm");
+                            if (type.equals("assassination") && "preauthorized".startsWith(partial)) out.add("preauthorized");
+                        }
+                        else if (pos == 4) for (String s3 : List.of("defect", "stand_down", "listening_post"))
+                            if (s3.startsWith(partial)) out.add(s3);
+                    }
+                }
             }
             case "info", "abort", "execute", "activate" -> {
-                if (args.length == 2 && f != null)
-                    for (SchemeRec r : manager.data().schemes)
-                        if (f.id().equals(r.schemerFaction) && r.id.startsWith(args[1])) out.add(r.id);
+                // The actionable set per act (parity law, full-audit V4): info reads every
+                // listed record, but abort/execute/activate each complete from the pool
+                // their own manager predicate accepts (SchemesData's scoped pools) —
+                // completion never suggests an id the chosen act will refuse.
+                if (args.length == 2 && f != null) {
+                    List<SchemeRec> pool = switch (sub) {
+                        case "abort" -> manager.data().abortableOf(f.id());
+                        case "execute" -> manager.data().executableOf(f.id());
+                        case "activate" -> manager.data().activatableOf(f.id());
+                        default -> manager.data().listedOf(f.id());
+                    };
+                    for (SchemeRec r : pool)
+                        if (r.id.startsWith(args[1])) out.add(r.id);
+                }
                 if (args.length == 3 && sub.equals("activate"))
                     for (String s : List.of("defect", "listen", "sabotage"))
                         if (s.startsWith(args[2].toLowerCase(Locale.ROOT))) out.add(s);
@@ -407,19 +538,36 @@ public final class SchemesCommand implements CommandExecutor, TabCompleter {
                 if (args.length == 2) {
                     if ("off".startsWith(args[1].toLowerCase(Locale.ROOT))) out.add("off");
                     if ("blind".startsWith(args[1].toLowerCase(Locale.ROOT))) out.add("blind");
-                    for (var tf : manager.factions().allFactions())
-                        if (tf.name().toLowerCase(Locale.ROOT).startsWith(args[1].toLowerCase(Locale.ROOT))) out.add(tf.name());
+                    // PD-2 pool: the player's own faction is never a hunt target.
+                    out.addAll(NameMatch.completions(targetNames(f), "", args[1]));
                 }
                 if (args.length == 3 && args[1].equalsIgnoreCase("off") && f != null)
                     for (SchemeRec r : manager.data().schemes)
-                        if (r.isHunt() && f.id().equals(r.schemerFaction) && r.id.startsWith(args[2])) out.add(r.id);
+                        if (r.isHunt() && r.active() && f.id().equals(r.schemerFaction) && r.id.startsWith(args[2])) out.add(r.id);
+                if (args.length >= 3 && !args[1].equalsIgnoreCase("off") && !args[1].equalsIgnoreCase("blind")) {
+                    // Still typing a multi-word suspect name (PD-3): offer the
+                    // remainder of each name continuing the typed head.
+                    int last = args.length - 1;
+                    String head = String.join(" ", Arrays.copyOfRange(args, 1, last));
+                    out.addAll(NameMatch.completions(targetNames(f), head, args[last]));
+                }
             }
             case "bribe" -> {
                 if (args.length == 2) for (String s : List.of("list", "accept", "refuse", "report"))
                     if (s.startsWith(args[1].toLowerCase(Locale.ROOT))) out.add(s);
-                if (args.length == 3)
-                    for (SchemeRec r : manager.data().schemes)
-                        if (p.getUniqueId().toString().equals(r.bribeTargetPlayer) && r.id.startsWith(args[2])) out.add(r.id);
+                if (args.length == 3) {
+                    // The actionable set per act (parity law): accept/refuse complete pending offers
+                    // addressed to the player; report completes exactly the records reportBribe
+                    // accepts — addressed to the player and still REFUSED or OFFERED.
+                    String act = args[1].toLowerCase(Locale.ROOT);
+                    List<SchemeRec> pool;
+                    if (act.equals("accept") || act.equals("refuse")) pool = manager.bribeOffersFor(p.getUniqueId());
+                    else if (act.equals("report")) pool = manager.data().schemes.stream()
+                            .filter(r -> p.getUniqueId().toString().equals(r.bribeTargetPlayer)
+                                    && ("REFUSED".equals(r.bribeState) || "OFFERED".equals(r.bribeState))).toList();
+                    else pool = List.of();
+                    for (SchemeRec r : pool) if (r.id.startsWith(args[2])) out.add(r.id);
+                }
             }
             case "admin" -> {
                 if (args.length == 2) for (String s : List.of("schemes", "scheme", "cycle", "status", "access", "ci", "notable", "crownproject"))
